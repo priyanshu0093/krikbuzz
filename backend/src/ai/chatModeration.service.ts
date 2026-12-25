@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { env } from '../config/env.js';
 import { AppError, ServiceUnavailableError } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
+import { buildGeminiGenerateContentUrl } from './aiProvider.js';
 
 export interface ModerationDecision {
   allowed: boolean;
@@ -55,7 +56,7 @@ export class GeminiModerationProvider implements ModerationProvider {
     }
 
     const model = env.GEMINI_MODERATION_MODEL;
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const url = buildGeminiGenerateContentUrl(model, apiKey);
 
     const sanitized = text.replace(/<\/?untrusted_fan_message>/gi, '');
 

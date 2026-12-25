@@ -19,6 +19,9 @@ export interface MatchGroundFacts {
   title: string;
   teamA: string;
   teamB: string;
+  venue: string | null;
+  teamAPlayers: string[];
+  teamBPlayers: string[];
   status: string;
   currentInnings: number;
   oversPerInnings: number;
@@ -32,6 +35,9 @@ export interface MatchGroundFacts {
   highestScoringOver: OverSummaryFact | null;
   lastOver: OverSummaryFact | null;
   currentPartnershipRuns: number | null;
+  currentStriker: BatterStats | null;
+  currentNonStriker: BatterStats | null;
+  currentBowler: BowlerStats | null;
 }
 
 export class MatchStatisticsService {
@@ -117,11 +123,37 @@ export class MatchStatisticsService {
       currentPartnershipRuns = runsSinceLastWicket;
     }
 
+    const latestBall = currentBalls.length > 0 ? currentBalls[currentBalls.length - 1] : null;
+    const notOutBatters = currentInningsBoard
+      ? currentInningsBoard.batters.filter((b) => !b.isOut)
+      : [];
+
+    const currentStriker = latestBall
+      ? (notOutBatters.find((b) => b.batter === latestBall.batter) ?? notOutBatters[0] ?? null)
+      : (notOutBatters[0] ?? null);
+    const currentNonStriker = latestBall
+      ? (notOutBatters.find(
+          (b) => b.batter !== currentStriker?.batter && b.batter === latestBall.nonStriker,
+        ) ??
+        notOutBatters.find((b) => b.batter !== currentStriker?.batter) ??
+        null)
+      : (notOutBatters[1] ?? null);
+    const currentBowler =
+      latestBall && currentInningsBoard
+        ? (currentInningsBoard.bowlers.find((bw) => bw.bowler === latestBall.bowler) ?? null)
+        : null;
+
+    const toNames = (raw: unknown): string[] =>
+      Array.isArray(raw) ? raw.filter((item): item is string => typeof item === 'string') : [];
+
     return {
       matchId: match.id,
       title: match.title,
       teamA: match.teamA,
       teamB: match.teamB,
+      venue: match.venue,
+      teamAPlayers: toNames(match.teamAPlayers),
+      teamBPlayers: toNames(match.teamBPlayers),
       status: match.status,
       currentInnings: match.currentInnings,
       oversPerInnings: match.oversPerInnings,
@@ -135,6 +167,9 @@ export class MatchStatisticsService {
       highestScoringOver,
       lastOver,
       currentPartnershipRuns,
+      currentStriker,
+      currentNonStriker,
+      currentBowler,
     };
   }
 }

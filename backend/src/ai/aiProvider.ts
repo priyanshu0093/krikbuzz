@@ -26,6 +26,13 @@ export interface AIProvider {
   generateText(options: AIGenerationOptions): Promise<AIGenerationResult>;
 }
 
+export function buildGeminiGenerateContentUrl(model: string, apiKey: string): string {
+  if (apiKey.startsWith('AQ.')) {
+    return `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  }
+  return `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+}
+
 export class GeminiProvider implements AIProvider {
   public readonly name = 'gemini';
   public readonly model: string;
@@ -40,7 +47,7 @@ export class GeminiProvider implements AIProvider {
       throw new ServiceUnavailableError('AI provider is not configured', 'AI_UNAVAILABLE');
     }
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const url = buildGeminiGenerateContentUrl(this.model, apiKey);
 
     const response = await fetch(url, {
       method: 'POST',

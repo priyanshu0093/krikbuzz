@@ -35,7 +35,7 @@ const envSchema = z.object({
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(20),
 
   // Cricket Simulator
-  SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(200).max(30_000).default(2500),
+  SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(200).max(120_000).default(2500),
   SIMULATOR_AUTO_START_DEMO: z
     .enum(['true', 'false'])
     .default('true')
@@ -49,7 +49,10 @@ const envSchema = z.object({
   WS_MAX_BUFFERED_BYTES: z.coerce.number().int().min(4096).max(10_485_760).default(1_048_576),
 
   // Chat & AI Moderation
-  GEMINI_API_KEY: z.string().min(1).optional(),
+  GEMINI_API_KEY: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+    z.string().min(1).optional(),
+  ),
   GEMINI_MODERATION_MODEL: z.string().min(1).default('gemini-2.5-flash'),
   MODERATION_TIMEOUT_MS: z.coerce.number().int().min(500).max(15_000).default(4000),
   MODERATION_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(100).default(20),

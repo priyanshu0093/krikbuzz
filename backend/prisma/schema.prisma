@@ -92,6 +92,11 @@ enum OutboxStatus {
   FAILED
 }
 
+enum MatchSource {
+  SIMULATOR
+  EXTERNAL
+}
+
 model User {
   id           String   @id @default(cuid())
   name         String
@@ -121,8 +126,13 @@ model Match {
   teamB           String      @map("team_b")
   teamAPlayers    Json?       @map("team_a_players")
   teamBPlayers    Json?       @map("team_b_players")
-  status              MatchStatus @default(SCHEDULED)
-  currentInnings      Int         @default(1) @map("current_innings")
+  status               MatchStatus @default(SCHEDULED)
+  source               MatchSource @default(SIMULATOR)
+  provider             String?
+  externalMatchId      String?     @map("external_match_id")
+  externalStatusText   String?     @map("external_status_text")
+  lastSyncedAt         DateTime?   @map("last_synced_at")
+  currentInnings       Int         @default(1) @map("current_innings")
   nextBallSeq         Int         @default(1) @map("next_ball_seq")
   simulatorOwner      String?     @map("simulator_owner")
   simulatorFenceToken Int         @default(0) @map("simulator_fence_token")
@@ -143,6 +153,8 @@ model Match {
   matchEvents           MatchEvent[]
   outboxEvents          OutboxEvent[]
 
+  @@unique([provider, externalMatchId])
+  @@index([source, status])
   @@index([status, startTime(sort: Desc)])
   @@index([createdAt(sort: Desc)])
   @@index([teamA])

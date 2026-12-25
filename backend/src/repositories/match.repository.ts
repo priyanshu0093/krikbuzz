@@ -75,6 +75,19 @@ export class MatchRepository {
         orderBy,
         skip,
         take: limit,
+        include: {
+          innings: {
+            orderBy: { inningsNumber: 'asc' },
+            select: {
+              inningsNumber: true,
+              battingTeam: true,
+              totalRuns: true,
+              totalWickets: true,
+              legalBalls: true,
+              status: true,
+            },
+          },
+        },
       }),
       db.match.count({ where }),
     ]);

@@ -250,19 +250,32 @@ export function computeInningsScoreboard(
     economyRate: calculateRunRate(bw.runsConceded, bw.legalBalls),
   }));
 
+  const effectiveRuns =
+    balls.length === 0 && (innings.totalRuns > 0 || innings.legalBalls > 0 || innings.totalWickets > 0)
+      ? innings.totalRuns
+      : totalRuns;
+  const effectiveWickets =
+    balls.length === 0 && (innings.totalRuns > 0 || innings.legalBalls > 0 || innings.totalWickets > 0)
+      ? innings.totalWickets
+      : totalWickets;
+  const effectiveLegalBalls =
+    balls.length === 0 && (innings.totalRuns > 0 || innings.legalBalls > 0 || innings.totalWickets > 0)
+      ? innings.legalBalls
+      : legalBalls;
+
   return {
     inningsId: innings.id,
     inningsNumber: innings.inningsNumber,
     battingTeam: innings.battingTeam,
     bowlingTeam: innings.bowlingTeam,
     status: innings.status,
-    totalRuns,
-    totalWickets,
-    legalBalls,
-    overs: formatOversFromLegalBalls(legalBalls),
-    oversDecimal: calculateOversDecimal(legalBalls),
-    currentOver: Math.floor(legalBalls / 6),
-    runRate: calculateRunRate(totalRuns, legalBalls),
+    totalRuns: effectiveRuns,
+    totalWickets: effectiveWickets,
+    legalBalls: effectiveLegalBalls,
+    overs: formatOversFromLegalBalls(effectiveLegalBalls),
+    oversDecimal: calculateOversDecimal(effectiveLegalBalls),
+    currentOver: Math.floor(effectiveLegalBalls / 6),
+    runRate: calculateRunRate(effectiveRuns, effectiveLegalBalls),
     extras,
     boundaries: { fours, sixes },
     batters,
