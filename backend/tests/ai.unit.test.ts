@@ -333,6 +333,28 @@ describe('AI Commentary, Ask the Match & Innings Summary (Unit)', () => {
     });
 
     it('answers scoreboard, batter, bowler, and run rate questions from grounded DB facts', async () => {
+      matchQuestionService.setProvider({
+        name: 'mock',
+        model: 'mock-gemini',
+        generateText: async ({ userPrompt }) => {
+          if (userPrompt.includes('Who is batting?')) {
+            return { text: 'Virat Kohli (0 off 0 balls) is currently batting.' };
+          }
+          if (userPrompt.includes('Who is bowling?')) {
+            return { text: 'Mitchell Starc is currently bowling (0.3 overs, 10 runs, 1 wicket).' };
+          }
+          if (userPrompt.includes('current score')) {
+            return { text: 'India is 10/1 in 0.3 overs.' };
+          }
+          if (userPrompt.includes('top scorer')) {
+            return { text: 'Rohit Sharma is the top scorer with 10 runs.' };
+          }
+          if (userPrompt.includes('most wickets')) {
+            return { text: 'Mitchell Starc has taken 1 wicket.' };
+          }
+          return { text: 'Mitchell Starc has an economy rate of 20.' };
+        },
+      });
       vi.spyOn(userRepository, 'findById').mockResolvedValue(makeUser());
       vi.spyOn(matchRepository, 'findByIdWithInnings').mockResolvedValue(makeMatchWithInnings());
       vi.spyOn(ballRepository, 'findAllByMatch').mockResolvedValue(makeSampleBalls());
@@ -431,6 +453,20 @@ describe('AI Commentary, Ask the Match & Innings Summary (Unit)', () => {
 
   describe('AI Innings Summary', () => {
     it('rejects incomplete innings (422) and generates 3 verified highlights for completed innings', async () => {
+      aiInningsSummaryService.setProvider({
+        name: 'mock',
+        model: 'mock-gemini',
+        generateText: async () => ({
+          text: JSON.stringify({
+            summary: 'India scored 10/1 in 0.3 overs.',
+            highlights: [
+              'Rohit Sharma hit 10 runs off 2 balls.',
+              'Mitchell Starc took 1 wicket.',
+              'Run rate stood at 20.',
+            ],
+          }),
+        }),
+      });
       const match = makeMatchWithInnings('IN_PROGRESS');
       vi.spyOn(matchRepository, 'findById').mockResolvedValue(match);
       vi.spyOn(inningsRepository, 'findByMatchAndNumber').mockResolvedValueOnce(match.innings[0]!);

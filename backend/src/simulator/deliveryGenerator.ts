@@ -155,18 +155,25 @@ export function generateDelivery(
     DEFAULT_BOWLERS,
   );
 
-  const strikerIdx = Math.min(innings.totalWickets, battingLineup.length - 1);
-  const nonStrikerIdx = Math.min(innings.totalWickets + 1, battingLineup.length - 1);
-  const batter = battingLineup[strikerIdx] ?? 'Batter 1';
-  const nonStriker = battingLineup[nonStrikerIdx] ?? 'Batter 2';
-
+  const idxA = Math.min(innings.totalWickets, battingLineup.length - 1);
+  const idxB = Math.min(innings.totalWickets + 1, battingLineup.length - 1);
   const overNumber = Math.floor(innings.legalBalls / 6);
   const ballNumber = (innings.legalBalls % 6) + 1;
 
-  // Rotate bowlers from the tail/bowling unit (last 5 players if 11-player XI)
-  const bowlingPool =
+  // Rotate strike between the two active batters at the crease
+  const swapStrike = (innings.legalBalls + overNumber) % 2 === 1 && idxA !== idxB;
+  const batter = battingLineup[swapStrike ? idxB : idxA] ?? 'Batter 1';
+  const nonStriker = battingLineup[swapStrike ? idxA : idxB] ?? 'Batter 2';
+
+  // Generally rotate the 5 primary bowlers, occasionally bringing in a 6th/7th bowler in middle overs
+  const primaryPool =
     bowlingLineup.length >= 6 ? bowlingLineup.slice(-5) : bowlingLineup;
-  const bowler = bowlingPool[overNumber % bowlingPool.length] ?? 'Bowler 1';
+  let bowler = primaryPool[overNumber % primaryPool.length] ?? 'Bowler 1';
+  if (bowlingLineup.length >= 6 && overNumber % 15 === 7) {
+    bowler = bowlingLineup[bowlingLineup.length - 6] ?? bowler;
+  } else if (bowlingLineup.length >= 7 && overNumber % 15 === 11) {
+    bowler = bowlingLineup[bowlingLineup.length - 7] ?? bowler;
+  }
 
   const outcome = selectOutcome(weights, rng);
 

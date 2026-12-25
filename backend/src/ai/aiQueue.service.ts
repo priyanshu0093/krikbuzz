@@ -62,6 +62,9 @@ export class AIQueueService {
     ball: BallEventPayload,
     client?: PrismaClient,
   ): Promise<{ enqueued: boolean }> {
+    if (ball.matchId.startsWith('sim-')) {
+      return { enqueued: false };
+    }
     const key = `${ball.matchId}:${ball.seq}`;
     if (this.inFlightKeys.has(key)) {
       return { enqueued: false };

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import { env } from '../config/env.js';
+import { getPrismaClient } from '../database/prisma.js';
 import { simulatorLease } from '../redis/simulatorLease.js';
 import { matchRepository } from '../repositories/index.js';
 import {
@@ -9,6 +10,12 @@ import {
 } from '../services/prediction.service.js';
 import { ConflictError, NotFoundError, UnprocessableEntityError } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
+import {
+  EXTRA_SIMULATOR_SLOT_IDS,
+  getActiveDailyFixtures,
+  getIstDateAndSessionKey,
+  pickRandomMatchFormat,
+} from './dailyFixtures.js';
 import type { BallEventPayload } from './deliveryGenerator.js';
 import { simulateSingleDelivery, StaleSimulatorError } from './matchSimulator.js';
 
@@ -44,6 +51,7 @@ export class SimulatorManager {
   private readonly entries = new Map<string, SimulatorEntry>();
   private readonly listeners = new Set<BallPersistedListener>();
   private readonly leaderboardListeners = new Set<LeaderboardUpdatedListener>();
+  private lastRotatedSessionKey: string | null = null;
 
   onBallPersisted(listener: BallPersistedListener): () => void {
     this.listeners.add(listener);
@@ -233,10 +241,17 @@ export class SimulatorManager {
   }
 
   async recoverLiveMatches(client?: PrismaClient): Promise<string[]> {
+    if (env.SIMULATOR_AUTO_START_DEMO) {
+      await this.syncDailyFixturesIfNeeded(client);
+    }
+
     const liveMatches = await matchRepository.findLatest({ status: 'LIVE', limit: 50 }, client);
     const started: string[] = [];
 
     for (const match of liveMatches) {
+      if (match.source === 'EXTERNAL') {
+        continue;
+      }
       if (match.id === 'demo' && !env.SIMULATOR_AUTO_START_DEMO) {
         continue;
       }
@@ -249,7 +264,175 @@ export class SimulatorManager {
       }
     }
 
+    if (env.SIMULATOR_AUTO_START_DEMO) {
+      const db = client ?? getPrismaClient();
+      const completedSims = await db.match.findMany({
+        where: { source: 'SIMULATOR', status: 'COMPLETED' },
+        select: { id: true },
+      });
+      for (const sim of completedSims) {
+        if (!started.includes(sim.id)) {
+          try {
+            await this.resetSimulatorMatchForLoop(sim.id, client);
+            await this.start(sim.id, { ...(client ? { client } : {}) });
+            started.push(sim.id);
+            logger.info({ matchId: sim.id }, 'Restarted completed simulator match for continuous live loop');
+          } catch (err) {
+            logger.error({ err, matchId: sim.id }, 'Failed to restart completed simulator match');
+          }
+        }
+      }
+    }
+
     return started;
+  }
+
+  async syncDailyFixturesIfNeeded(client?: PrismaClient): Promise<boolean> {
+    const { sessionKey } = getIstDateAndSessionKey();
+    if (this.lastRotatedSessionKey === sessionKey) {
+      return false;
+    }
+
+    const activeFixtures = getActiveDailyFixtures();
+    const activeSlotIds = new Set(activeFixtures.map((f) => f.slotId));
+    const db = client ?? getPrismaClient();
+
+    const demoFormat = pickRandomMatchFormat();
+    await db.match.updateMany({
+      where: { id: 'demo', source: 'SIMULATOR' },
+      data: {
+        title: `India vs Australia — ${demoFormat.label}`,
+        description: `Australia tour of India 2026 • ${demoFormat.label}`,
+      },
+    });
+
+    for (const fixture of activeFixtures) {
+      const existing = await db.match.findUnique({ where: { id: fixture.slotId } });
+      const needsUpdate =
+        !existing ||
+        existing.status !== 'LIVE' ||
+        existing.title !== fixture.title ||
+        existing.description !== fixture.description ||
+        existing.teamA !== fixture.teamA ||
+        existing.teamB !== fixture.teamB;
+
+      if (!needsUpdate) {
+        continue;
+      }
+
+      await db.$transaction(async (tx) => {
+        await tx.match.upsert({
+          where: { id: fixture.slotId },
+          create: {
+            id: fixture.slotId,
+            title: fixture.title,
+            description: fixture.description,
+            teamA: fixture.teamA,
+            teamB: fixture.teamB,
+            teamAPlayers: fixture.teamAPlayers,
+            teamBPlayers: fixture.teamBPlayers,
+            venue: fixture.venue,
+            oversPerInnings: fixture.oversPerInnings,
+            status: 'LIVE',
+            source: 'SIMULATOR',
+            currentInnings: 1,
+          },
+          update: {
+            title: fixture.title,
+            description: fixture.description,
+            teamA: fixture.teamA,
+            teamB: fixture.teamB,
+            teamAPlayers: fixture.teamAPlayers,
+            teamBPlayers: fixture.teamBPlayers,
+            venue: fixture.venue,
+            oversPerInnings: fixture.oversPerInnings,
+            status: 'LIVE',
+            currentInnings: 1,
+          },
+        });
+
+        await tx.ball.deleteMany({ where: { matchId: fixture.slotId } });
+        await tx.predictionSettlement.deleteMany({ where: { matchId: fixture.slotId } });
+
+        await tx.innings.upsert({
+          where: { matchId_inningsNumber: { matchId: fixture.slotId, inningsNumber: 1 } },
+          create: {
+            matchId: fixture.slotId,
+            inningsNumber: 1,
+            battingTeam: fixture.teamA,
+            bowlingTeam: fixture.teamB,
+            status: 'IN_PROGRESS',
+          },
+          update: {
+            battingTeam: fixture.teamA,
+            bowlingTeam: fixture.teamB,
+            status: 'IN_PROGRESS',
+            totalRuns: 0,
+            totalWickets: 0,
+            legalBalls: 0,
+            extras: 0,
+          },
+        });
+
+        await tx.innings.upsert({
+          where: { matchId_inningsNumber: { matchId: fixture.slotId, inningsNumber: 2 } },
+          create: {
+            matchId: fixture.slotId,
+            inningsNumber: 2,
+            battingTeam: fixture.teamB,
+            bowlingTeam: fixture.teamA,
+            status: 'NOT_STARTED',
+          },
+          update: {
+            battingTeam: fixture.teamB,
+            bowlingTeam: fixture.teamA,
+            status: 'NOT_STARTED',
+            totalRuns: 0,
+            totalWickets: 0,
+            legalBalls: 0,
+            extras: 0,
+          },
+        });
+      });
+
+      logger.info(
+        { matchId: fixture.slotId, title: fixture.title, sessionKey },
+        'Activated daily simulator fixture',
+      );
+    }
+
+    for (const slotId of EXTRA_SIMULATOR_SLOT_IDS) {
+      if (!activeSlotIds.has(slotId)) {
+        await this.stop(slotId);
+        await db.match.updateMany({
+          where: { id: slotId, source: 'SIMULATOR', status: 'LIVE' },
+          data: { status: 'COMPLETED' },
+        });
+      }
+    }
+
+    this.lastRotatedSessionKey = sessionKey;
+    return true;
+  }
+
+  private async resetSimulatorMatchForLoop(matchId: string, client?: PrismaClient): Promise<void> {
+    const db = client ?? getPrismaClient();
+    await db.$transaction(async (tx) => {
+      await tx.ball.deleteMany({ where: { matchId } });
+      await tx.predictionSettlement.deleteMany({ where: { matchId } });
+      await tx.innings.updateMany({
+        where: { matchId, inningsNumber: 1 },
+        data: { status: 'IN_PROGRESS', totalRuns: 0, totalWickets: 0, legalBalls: 0, extras: 0 },
+      });
+      await tx.innings.updateMany({
+        where: { matchId, inningsNumber: { gt: 1 } },
+        data: { status: 'NOT_STARTED', totalRuns: 0, totalWickets: 0, legalBalls: 0, extras: 0 },
+      });
+      await tx.match.update({
+        where: { id: matchId },
+        data: { status: 'LIVE', currentInnings: 1 },
+      });
+    });
   }
 
   async stopAll(): Promise<void> {
@@ -257,11 +440,21 @@ export class SimulatorManager {
     await Promise.all(matchIds.map((id) => this.stop(id)));
   }
 
+  private computeNextDelayMs(baseIntervalMs: number): number {
+    if (baseIntervalMs <= 3000) {
+      return baseIntervalMs;
+    }
+    // Natural +/-35% variation per delivery (e.g. 45s base -> ~29s to ~61s per ball)
+    const factor = 0.65 + Math.random() * 0.7;
+    return Math.round(baseIntervalMs * factor);
+  }
+
   private scheduleNextTick(entry: SimulatorEntry, client?: PrismaClient): void {
     if (entry.state !== 'running') {
       return;
     }
 
+    const delayMs = this.computeNextDelayMs(entry.intervalMs);
     entry.timer = setTimeout(() => {
       entry.inFlight = this.runTick(entry, client).finally(() => {
         entry.inFlight = null;
@@ -269,7 +462,7 @@ export class SimulatorManager {
           this.scheduleNextTick(entry, client);
         }
       });
-    }, entry.intervalMs);
+    }, delayMs);
   }
 
   private async runTick(entry: SimulatorEntry, client?: PrismaClient): Promise<void> {
@@ -304,10 +497,18 @@ export class SimulatorManager {
       }
 
       if (result.matchCompleted) {
-        entry.state = 'stopped';
-        this.entries.delete(entry.matchId);
-        await simulatorLease.release(entry.matchId, this.instanceId);
-        logger.info({ matchId: entry.matchId }, 'Simulator stopped on match completion');
+        if (
+          (entry.matchId === 'demo' || entry.matchId.startsWith('sim-')) &&
+          env.SIMULATOR_AUTO_START_DEMO
+        ) {
+          await this.resetSimulatorMatchForLoop(entry.matchId, client);
+          logger.info({ matchId: entry.matchId }, 'Simulator match completed; looped back to Innings 1');
+        } else {
+          entry.state = 'stopped';
+          this.entries.delete(entry.matchId);
+          await simulatorLease.release(entry.matchId, this.instanceId);
+          logger.info({ matchId: entry.matchId }, 'Simulator stopped on match completion');
+        }
       }
     } catch (err) {
       entry.consecutiveErrors += 1;

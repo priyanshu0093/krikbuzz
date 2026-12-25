@@ -1,0 +1,94 @@
+import { create } from 'zustand';
+import type { NotificationItemData } from '@/types/cricket';
+
+export type ThemeMode = 'dark' | 'light';
+
+export interface ToastItem {
+  id: string;
+  title: string;
+  description?: string;
+  variant: 'info' | 'success' | 'warning' | 'error';
+}
+
+interface UiState {
+  theme: ThemeMode;
+  isSearchOpen: boolean;
+  isNotificationOpen: boolean;
+  isMobileMenuOpen: boolean;
+  notifications: NotificationItemData[];
+  toasts: ToastItem[];
+  setTheme: (theme: ThemeMode) => void;
+  toggleTheme: () => void;
+  setSearchOpen: (open: boolean) => void;
+  setNotificationOpen: (open: boolean) => void;
+  setMobileMenuOpen: (open: boolean) => void;
+  markAllNotificationsRead: () => void;
+  addToast: (toast: Omit<ToastItem, 'id'>) => void;
+  dismissToast: (id: string) => void;
+}
+
+function getInitialTheme(): ThemeMode {
+  if (typeof window === 'undefined') return 'dark';
+  try {
+    const saved = window.localStorage.getItem('kb-theme');
+    if (saved === 'light' || saved === 'dark') {
+      document.documentElement.setAttribute('data-theme', saved);
+      return saved;
+    }
+  } catch {
+    // Ignore storage access errors in restricted contexts
+  }
+  if (typeof document !== 'undefined') {
+    document.documentElement.setAttribute('data-theme', 'dark');
+  }
+  return 'dark';
+}
+
+function persistTheme(theme: ThemeMode) {
+  if (typeof document !== 'undefined') {
+    document.documentElement.setAttribute('data-theme', theme);
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem('kb-theme', theme);
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+}
+
+const INITIAL_DEMO_NOTIFICATIONS: NotificationItemData[] = [];
+
+export const useUiStore = create<UiState>((set) => ({
+  theme: getInitialTheme(),
+  isSearchOpen: false,
+  isNotificationOpen: false,
+  isMobileMenuOpen: false,
+  notifications: INITIAL_DEMO_NOTIFICATIONS,
+  toasts: [],
+  setTheme: (theme) => {
+    persistTheme(theme);
+    set({ theme });
+  },
+  toggleTheme: () =>
+    set((state) => {
+      const next: ThemeMode = state.theme === 'dark' ? 'light' : 'dark';
+      persistTheme(next);
+      return { theme: next };
+    }),
+  setSearchOpen: (open) => set({ isSearchOpen: open, isNotificationOpen: false }),
+  setNotificationOpen: (open) => set({ isNotificationOpen: open, isSearchOpen: false }),
+  setMobileMenuOpen: (open) => set({ isMobileMenuOpen: open }),
+  markAllNotificationsRead: () =>
+    set((state) => ({
+      notifications: state.notifications.map((n) => ({ ...n, isRead: true })),
+    })),
+  addToast: (toast) =>
+    set((state) => ({
+      toasts: [...state.toasts, { ...toast, id: `${Date.now()}-${Math.random()}` }],
+    })),
+  dismissToast: (id) =>
+    set((state) => ({
+      toasts: state.toasts.filter((t) => t.id !== id),
+    })),
+}));
