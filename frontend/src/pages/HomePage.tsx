@@ -119,7 +119,7 @@ export function HomePage() {
   const activeFeaturedMatch = featuredMatches[safeActiveSlide] ?? featuredMatch;
 
   const heroPhotoSrc = '/images/wankhede-panorama.jpg';
-  const highlightPhotoSrc = '/images/dharamshala-stadium.jpg';
+  const highlightPhotoSrc = '/images/ahmedabad-stadium.jpg';
 
   const activeScoreboardQuery = useQuery({
     queryKey: ['match', activeFeaturedMatch.id, 'home-highlight'],
