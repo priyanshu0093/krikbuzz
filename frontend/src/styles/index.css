@@ -2,7 +2,6 @@
 @tailwind components;
 @tailwind utilities;
 
-:root,
 html[data-theme='dark'] {
   --kb-bg-primary: #050609;
   --kb-bg-elevated: #0b0e17;
@@ -29,6 +28,7 @@ html[data-theme='dark'] {
   --kb-card-shadow: 0 6px 20px -8px rgba(0, 0, 0, 0.45);
 }
 
+:root,
 html[data-theme='light'] {
   --kb-bg-primary: #f3f6fc;
   --kb-bg-elevated: #ffffff;

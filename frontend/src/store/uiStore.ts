@@ -28,25 +28,28 @@ interface UiState {
 }
 
 function getInitialTheme(): ThemeMode {
-  if (typeof window === 'undefined') return 'dark';
+  if (typeof window === 'undefined') return 'light';
   try {
     const saved = window.localStorage.getItem('kb-theme');
     if (saved === 'light' || saved === 'dark') {
       document.documentElement.setAttribute('data-theme', saved);
+      document.documentElement.classList.toggle('dark', saved === 'dark');
       return saved;
     }
   } catch {
     // Ignore storage access errors in restricted contexts
   }
   if (typeof document !== 'undefined') {
-    document.documentElement.setAttribute('data-theme', 'dark');
+    document.documentElement.setAttribute('data-theme', 'light');
+    document.documentElement.classList.remove('dark');
   }
-  return 'dark';
+  return 'light';
 }
 
 function persistTheme(theme: ThemeMode) {
   if (typeof document !== 'undefined') {
     document.documentElement.setAttribute('data-theme', theme);
+    document.documentElement.classList.toggle('dark', theme === 'dark');
   }
   if (typeof window !== 'undefined') {
     try {
