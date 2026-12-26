@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, Check, MessageSquare, Sparkles, Trophy } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { MatchCard } from '@/components/cricket/MatchCard';
+import { MatchdayInsightsSection } from '@/components/home/MatchdayInsightsSection';
 import { LoadingSkeleton } from '@/components/ui/LoadingSkeleton';
 import { ResponsiveContainer } from '@/components/ui/ResponsiveContainer';
 import { DEMO_FEATURED_MATCH, DEMO_UPCOMING_MATCHES } from '@/data/demoShowcase';
@@ -204,6 +205,35 @@ export function HomePage() {
 
   return (
     <ResponsiveContainer className="py-5 sm:py-7 space-y-6 pb-24 md:pb-10">
+      {/* 0. Compact Live Match Ticker Strip */}
+      {liveMatches.length > 0 && (
+        <div
+          aria-label="Live matches ticker"
+          className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5"
+        >
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-accent-live/15 border border-accent-live/30 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-accent-live shrink-0">
+            <span className="h-1.5 w-1.5 rounded-full bg-accent-live animate-pulse" />
+            Live Ticker
+          </span>
+          {liveMatches.map((m) => (
+            <Link
+              key={m.id}
+              to={`/matches/${m.id}`}
+              className="inline-flex items-center gap-2 rounded-full kb-pill border border-border-subtle px-3 py-1 text-[11px] font-medium text-text-primary hover:border-accent-cyan transition-colors shrink-0"
+            >
+              <span className="font-semibold">
+                {m.teamA.shortName} vs {m.teamB.shortName}
+              </span>
+              {m.teamA.score && (
+                <span className="font-mono tabular-nums text-accent-cyan font-semibold">
+                  {m.teamA.score}
+                </span>
+              )}
+            </Link>
+          ))}
+        </div>
+      )}
+
       {/* 1. Featured Live Match Carousel (Clean Touch / Trackpad / Drag Swipe) */}
       <section aria-label="Featured live match" className="space-y-3">
         {matchesQuery.isLoading ? (
@@ -351,7 +381,7 @@ export function HomePage() {
             alt={`${activeFeaturedMatch.teamA.name} vs ${activeFeaturedMatch.teamB.name} match highlights`}
             loading="eager"
             decoding="async"
-            className="absolute inset-0 h-full w-full object-cover object-center blur-[2px] scale-[1.03] contrast-[1.05] saturate-[1.08] transition-transform duration-500 group-hover:scale-[1.05]"
+            className="absolute inset-0 h-full w-full object-cover object-center contrast-[1.04] saturate-[1.06] transition-transform duration-500 group-hover:scale-[1.03]"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-[#06080D]/90 via-[#06080D]/25 to-[#06080D]/35" />
 
@@ -430,6 +460,14 @@ export function HomePage() {
           </div>
         </div>
       </section>
+
+      {/* 5. Matchday Pulse & Top Performers Summary */}
+      <MatchdayInsightsSection
+        liveMatchesCount={liveMatches.length}
+        upcomingMatchesCount={upcomingMatches.length}
+        activeMatch={activeFeaturedMatch}
+        activeInnings={activeInnings}
+      />
     </ResponsiveContainer>
   );
 }
