@@ -5,7 +5,7 @@ import { MotionConfig } from 'framer-motion';
 import { AppShell } from '@/components/layout/AppShell';
 import { LoadingSkeleton } from '@/components/ui/LoadingSkeleton';
 import { ResponsiveContainer } from '@/components/ui/ResponsiveContainer';
-import { refreshSession } from '@/services/authApi';
+import { hasStoredSessionHint, refreshSession } from '@/services/authApi';
 
 const HomePage = lazy(() => import('@/pages/HomePage'));
 const MatchCentrePage = lazy(() => import('@/pages/MatchCentrePage'));
@@ -48,7 +48,9 @@ function PageFallback() {
 
 function AuthBootstrap() {
   useEffect(() => {
-    void refreshSession();
+    if (hasStoredSessionHint()) {
+      void refreshSession();
+    }
   }, []);
   return null;
 }

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { RefreshCw, Trophy } from 'lucide-react';
+import { MapPin, RefreshCw, Trophy } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { MatchCard } from '@/components/cricket/MatchCard';
 import { PlayerCard } from '@/components/cricket/PlayerCard';
@@ -185,13 +185,144 @@ export function PlayersDirectoryPage() {
 }
 
 export function VenuesPage() {
+  const [venueFilter, setVenueFilter] = useState('');
+  const cachedAll = readCachedMatches();
+  const query = useQuery({
+    queryKey: ['matches', 'venues-directory'],
+    queryFn: () => fetchMatches({ limit: 50 }),
+    ...(cachedAll ? { initialData: cachedAll, initialDataUpdatedAt: 0 } : {}),
+    retry: false,
+    staleTime: 15_000,
+  });
+
+  const venueMap = new Map<
+    string,
+    {
+      name: string;
+      matches: BackendMatchDto[];
+      liveCount: number;
+      scheduledCount: number;
+      completedCount: number;
+    }
+  >();
+
+  for (const match of query.data?.matches ?? []) {
+    const venueName = match.venue?.trim();
+    if (!venueName) continue;
+    const entry = venueMap.get(venueName) ?? {
+      name: venueName,
+      matches: [],
+      liveCount: 0,
+      scheduledCount: 0,
+      completedCount: 0,
+    };
+    entry.matches.push(match);
+    if (match.status === 'LIVE') entry.liveCount += 1;
+    else if (match.status === 'SCHEDULED') entry.scheduledCount += 1;
+    else entry.completedCount += 1;
+    venueMap.set(venueName, entry);
+  }
+
+  const normalizedFilter = venueFilter.trim().toLowerCase();
+  const venues = Array.from(venueMap.values())
+    .filter((v) => !normalizedFilter || v.name.toLowerCase().includes(normalizedFilter))
+    .sort((a, b) => b.liveCount - a.liveCount || b.matches.length - a.matches.length || a.name.localeCompare(b.name));
+
   return (
-    <ResponsiveContainer className="py-5 sm:py-8 space-y-6 max-w-5xl">
-      <SectionHeader title="Cricket Grounds" />
-      <EmptyState
-        title="Venue directory coming soon"
-        description="Verified stadium profiles, pitch conditions, and ground dimensions will be integrated in a subsequent phase."
+    <ResponsiveContainer className="py-5 sm:py-8 space-y-6 max-w-5xl pb-24 md:pb-10">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <SectionHeader title="Cricket Grounds" />
+          <p className="text-xs text-text-secondary -mt-2">
+            Active and scheduled match venues derived from verified match fixtures.
+          </p>
+        </div>
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => void query.refetch()}
+          disabled={query.isFetching}
+        >
+          <RefreshCw
+            className={`h-3.5 w-3.5 ${query.isFetching ? 'animate-spin' : ''}`}
+            aria-hidden="true"
+          />
+          <span>Refresh</span>
+        </Button>
+      </div>
+
+      <SearchInput
+        value={venueFilter}
+        onChange={setVenueFilter}
+        placeholder="Search ground or city..."
+        className="max-w-sm"
       />
+
+      {query.isLoading ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <LoadingSkeleton className="h-36" />
+          <LoadingSkeleton className="h-36" />
+        </div>
+      ) : query.isError ? (
+        <ErrorState
+          title="Could not load cricket grounds"
+          description={query.error.message}
+          onRetry={() => void query.refetch()}
+        />
+      ) : venues.length === 0 ? (
+        <EmptyState
+          title="No matching venues found"
+          description="Try clearing the search filter to view all active and upcoming cricket grounds."
+        />
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {venues.map((v) => (
+            <Card key={v.name} className="p-4 sm:p-5 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent-cricket/15 text-accent-cricket">
+                    <MapPin className="h-4 w-4" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="font-display text-sm font-semibold text-text-primary break-words">
+                      {v.name}
+                    </h2>
+                    <p className="text-[11px] text-text-muted mt-0.5">
+                      {v.matches.length} {v.matches.length === 1 ? 'fixture' : 'fixtures'}
+                      {v.liveCount > 0 ? ` · ${v.liveCount} Live` : ''}
+                      {v.scheduledCount > 0 ? ` · ${v.scheduledCount} Upcoming` : ''}
+                      {v.completedCount > 0 ? ` · ${v.completedCount} Completed` : ''}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-1.5 pt-2 border-t border-border-subtle">
+                {v.matches.slice(0, 3).map((m) => (
+                  <Link
+                    key={m.id}
+                    to={`/matches/${m.id}`}
+                    className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs hover:bg-bg-elevated/70 transition-colors"
+                  >
+                    <span className="text-text-primary font-medium truncate">{m.title}</span>
+                    <span
+                      className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                        m.status === 'LIVE'
+                          ? 'bg-status-live/15 text-status-live'
+                          : m.status === 'SCHEDULED'
+                            ? 'bg-accent-cyan/15 text-accent-cyan'
+                            : 'bg-bg-elevated text-text-muted'
+                      }`}
+                    >
+                      {m.status}
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            </Card>
+          ))}
+        </div>
+      )}
     </ResponsiveContainer>
   );
 }

@@ -2,6 +2,8 @@ import express from 'express';
 import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { createApp } from '../src/app.js';
+import { authService } from '../src/auth/auth.service.js';
 import { signAccessToken, verifyAccessToken } from '../src/auth/jwt.js';
 import { hashPassword, verifyPassword } from '../src/auth/password.js';
 import { env } from '../src/config/env.js';
@@ -167,6 +169,117 @@ describe('Auth Security Units (Password, JWT, Validation, RBAC)', () => {
       expect(adminRes.body.role).toBe('ADMIN');
 
       findSpy.mockRestore();
+    });
+  });
+
+  describe('Cross-site production cookies and CSRF protection', () => {
+    it('sets SameSite=None and Secure on refresh and ws-ticket cookies in production and enforces CSRF checks', async () => {
+      const mutableEnv = env as unknown as { NODE_ENV: string; CORS_ORIGIN: string };
+      const origNodeEnv = mutableEnv.NODE_ENV;
+      const origCorsOrigin = mutableEnv.CORS_ORIGIN;
+      mutableEnv.NODE_ENV = 'production';
+      mutableEnv.CORS_ORIGIN = 'https://krikbuzz-frontend-swart.vercel.app';
+
+      try {
+        const app = createApp();
+        vi.spyOn(authService, 'login').mockResolvedValue({
+          token: 'access-token-123',
+          refreshToken: 'refresh-token-123',
+          user: {
+            id: 'fan-prod-1',
+            name: 'Prod Fan',
+            email: 'prodfan@example.com',
+            role: 'FAN',
+            avatarUrl: null,
+            isActive: true,
+          },
+        });
+        vi.spyOn(authService, 'refresh').mockResolvedValue({
+          token: 'access-token-456',
+          refreshToken: 'refresh-token-456',
+          user: {
+            id: 'fan-prod-1',
+            name: 'Prod Fan',
+            email: 'prodfan@example.com',
+            role: 'FAN',
+            avatarUrl: null,
+            isActive: true,
+          },
+        });
+        vi.spyOn(authService, 'logout').mockResolvedValue(undefined);
+        vi.spyOn(userRepository, 'findById').mockResolvedValue({
+          id: 'fan-prod-1',
+          name: 'Prod Fan',
+          email: 'prodfan@example.com',
+          passwordHash: 'hash',
+          role: 'FAN',
+          avatarUrl: null,
+          isActive: true,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        });
+
+        const loginRes = await request(app)
+          .post('/api/auth/login')
+          .send({ email: 'prodfan@example.com', password: 'SecurePassword123!' });
+        expect(loginRes.status).toBe(200);
+        const loginCookies = loginRes.headers['set-cookie'];
+        expect(loginCookies?.[0]).toContain('SameSite=None');
+        expect(loginCookies?.[0]).toContain('Secure');
+        expect(loginCookies?.[0]).toContain('HttpOnly');
+
+        const fanToken = signAccessToken({ id: 'fan-prod-1', role: 'FAN' });
+        const wsTicketRes = await request(app)
+          .post('/api/auth/ws-ticket')
+          .set('Authorization', `Bearer ${fanToken}`)
+          .send({});
+        expect(wsTicketRes.status).toBe(200);
+        const wsCookies = wsTicketRes.headers['set-cookie'];
+        expect(wsCookies?.[0]).toContain('SameSite=None');
+        expect(wsCookies?.[0]).toContain('Secure');
+        expect(wsCookies?.[0]).toContain('HttpOnly');
+
+        // Untrusted origin on cookie-based refresh must be blocked (403)
+        const evilRefresh = await request(app)
+          .post('/api/auth/refresh')
+          .set('Cookie', `${env.REFRESH_COOKIE_NAME}=refresh-token-123`)
+          .set('Origin', 'https://evil.example.com')
+          .set('X-Requested-With', 'XMLHttpRequest')
+          .send({});
+        expect(evilRefresh.status).toBe(403);
+
+        // Cross-site cookie refresh without custom CSRF header or JSON content-type must be blocked (403)
+        const noCsrfHeader = await request(app)
+          .post('/api/auth/refresh')
+          .set('Cookie', `${env.REFRESH_COOKIE_NAME}=refresh-token-123`)
+          .set('Origin', 'https://krikbuzz-frontend-swart.vercel.app')
+          .set('Sec-Fetch-Site', 'cross-site')
+          .send('');
+        expect(noCsrfHeader.status).toBe(403);
+
+        // Trusted origin + X-Requested-With passes
+        const validRefresh = await request(app)
+          .post('/api/auth/refresh')
+          .set('Cookie', `${env.REFRESH_COOKIE_NAME}=refresh-token-123`)
+          .set('Origin', 'https://krikbuzz-frontend-swart.vercel.app')
+          .set('Sec-Fetch-Site', 'cross-site')
+          .set('X-Requested-With', 'XMLHttpRequest')
+          .send({});
+        expect(validRefresh.status).toBe(200);
+        expect(validRefresh.body.token).toBe('access-token-456');
+
+        // Untrusted origin on cookie-based logout must be blocked (403)
+        const evilLogout = await request(app)
+          .post('/api/auth/logout')
+          .set('Cookie', `${env.REFRESH_COOKIE_NAME}=refresh-token-456`)
+          .set('Origin', 'https://evil.example.com')
+          .send({});
+        expect(evilLogout.status).toBe(403);
+      } finally {
+        mutableEnv.NODE_ENV = origNodeEnv;
+        mutableEnv.CORS_ORIGIN = origCorsOrigin;
+        vi.restoreAllMocks();
+      }
     });
   });
 });

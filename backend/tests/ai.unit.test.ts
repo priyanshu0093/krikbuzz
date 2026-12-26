@@ -3,9 +3,17 @@ import type { Ball, Innings, Match, PrismaClient, User } from '@prisma/client';
 import request from 'supertest';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
-import { aiCommentaryService } from '../src/ai/aiCommentary.service.js';
+import {
+  aiCommentaryService,
+  formatDeterministicBallCommentary,
+} from '../src/ai/aiCommentary.service.js';
 import { aiInningsSummaryService } from '../src/ai/aiInningsSummary.service.js';
-import { defaultAIProvider, type AIProvider } from '../src/ai/aiProvider.js';
+import {
+  defaultAIProvider,
+  getGeminiCooldownRemainingMs,
+  resetGeminiCooldownForTests,
+  type AIProvider,
+} from '../src/ai/aiProvider.js';
 import { AIQueueService } from '../src/ai/aiQueue.service.js';
 import {
   validateCommentaryText,
@@ -491,6 +499,49 @@ describe('AI Commentary, Ask the Match & Innings Summary (Unit)', () => {
       const summary = await aiInningsSummaryService.getOrGenerateSummary('demo', 1, mockDb);
       expect(summary.highlights).toHaveLength(3);
       expect(summary.highlights[0]).toContain('10/1');
+    });
+  });
+
+  describe('Gemini RPM Quota Contention & Commentary Fallback', () => {
+    it('falls back to deterministic commentary on Gemini 429 cooldown and skips auxiliary simulator fixtures', async () => {
+      resetGeminiCooldownForTests();
+      const origKey = process.env['GEMINI_API_KEY'];
+      process.env['GEMINI_API_KEY'] = 'test-gemini-key-only';
+
+      try {
+        aiCommentaryService.setProvider(defaultAIProvider);
+
+        const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+          new Response('{}', {
+            status: 429,
+            headers: { 'retry-after': '12' },
+          }),
+        );
+
+        const boundaryBall = makeBallEvent({ runs: 6, seq: 99 });
+        const text = await aiCommentaryService.generateForBall(boundaryBall);
+        expect(text).toContain('SIX!');
+        expect(validateCommentaryText(text, { runs: 6, isWicket: false }).valid).toBe(true);
+        expect(getGeminiCooldownRemainingMs()).toBeGreaterThan(0);
+
+        // Next ball during active cooldown must NOT call fetch again
+        const singleBall = makeBallEvent({ runs: 1, seq: 100 });
+        const duringCooldown = await aiCommentaryService.generateForBall(singleBall);
+        expect(duringCooldown).toBe(formatDeterministicBallCommentary(singleBall));
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+        // Auxiliary simulator fixtures ('sim-*' and 'other-match') skip background AI queue
+        const queue = new AIQueueService();
+        expect((await queue.enqueueBallCommentary(makeBallEvent({ matchId: 'sim-eng-sa' }))).enqueued).toBe(false);
+        expect((await queue.enqueueBallCommentary(makeBallEvent({ matchId: 'other-match' }))).enqueued).toBe(false);
+      } finally {
+        resetGeminiCooldownForTests();
+        if (origKey === undefined) {
+          delete process.env['GEMINI_API_KEY'];
+        } else {
+          process.env['GEMINI_API_KEY'] = origKey;
+        }
+      }
     });
   });
 });

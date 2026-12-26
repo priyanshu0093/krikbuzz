@@ -68,7 +68,7 @@ body {
   color: var(--kb-text-primary);
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
-  overflow-x: hidden;
+  overflow-x: clip;
   transition: background-color 200ms ease, color 200ms ease;
 }
 

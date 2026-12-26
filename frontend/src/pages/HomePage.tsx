@@ -48,12 +48,29 @@ function computeMatchSituation(m: BackendMatchDto): string {
   return m.startTime ? new Date(m.startTime).toLocaleDateString() : 'Scheduled';
 }
 
+function extractFormatLabel(m: BackendMatchDto): string | undefined {
+  const fromDesc = m.description?.split('•')[1]?.trim();
+  if (fromDesc) return fromDesc;
+  const fromTitle = m.title?.split('—')[1]?.trim();
+  if (fromTitle) return fromTitle;
+  if (m.oversPerInnings === 20) return 'T20I';
+  if (m.oversPerInnings === 50) return 'ODI';
+  if (m.oversPerInnings === 90) return 'Test';
+  return undefined;
+}
+
 function mapMatchDto(m: BackendMatchDto): MatchCardData {
   const inningsList = m.innings ?? [];
   const teamAInn = inningsList.filter((i) => i.battingTeam === m.teamA).at(-1);
   const teamBInn = inningsList.filter((i) => i.battingTeam === m.teamB).at(-1);
   const hasA = teamAInn && (teamAInn.totalRuns > 0 || teamAInn.legalBalls > 0 || teamAInn.status !== 'NOT_STARTED');
   const hasB = teamBInn && (teamBInn.totalRuns > 0 || teamBInn.legalBalls > 0 || teamBInn.status !== 'NOT_STARTED');
+  const formattedDate =
+    m.status === 'LIVE'
+      ? extractFormatLabel(m)
+      : m.startTime
+        ? new Date(m.startTime).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+        : extractFormatLabel(m);
 
   return {
     id: m.id,
@@ -72,7 +89,7 @@ function mapMatchDto(m: BackendMatchDto): MatchCardData {
       ...(hasB ? { score: `${teamBInn.totalRuns}/${teamBInn.totalWickets}`, overs: formatOvers(teamBInn.legalBalls) } : {}),
     },
     situation: computeMatchSituation(m),
-    startTime: m.startTime ?? undefined,
+    startTime: formattedDate,
     source: m.source,
     provider: m.provider,
     lastSyncedAt: m.lastSyncedAt,
@@ -289,7 +306,7 @@ export function HomePage() {
               </Link>
 
               <Link
-                to="/rankings"
+                to={`/matches/${activeFeaturedMatch.id}?tab=predictions`}
                 className="inline-flex items-center gap-1.5 rounded-full bg-white/10 backdrop-blur-md border border-white/15 px-3.5 py-2.5 text-xs font-medium text-slate-100 hover:bg-white/15 transition-colors"
               >
                 <Trophy className="h-3.5 w-3.5 text-[#6B93FF]" />
@@ -297,7 +314,7 @@ export function HomePage() {
               </Link>
 
               <Link
-                to={`/matches/${activeFeaturedMatch.id}?tab=commentary`}
+                to={`/matches/${activeFeaturedMatch.id}?tab=chat`}
                 className="inline-flex items-center gap-1.5 rounded-full bg-white/10 backdrop-blur-md border border-white/15 px-3.5 py-2.5 text-xs font-medium text-slate-100 hover:bg-white/15 transition-colors"
               >
                 <MessageSquare className="h-3.5 w-3.5 text-[#6B93FF]" />
@@ -384,22 +401,22 @@ export function HomePage() {
             </div>
 
             {activeInnings && (
-              <div className="grid grid-cols-3 gap-2 max-w-xl">
-                <div className="rounded-xl bg-black/45 backdrop-blur-md border border-white/15 px-3 py-2">
-                  <p className="text-[10px] uppercase tracking-wider text-slate-300">Run Rate</p>
-                  <p className="font-mono tabular-nums text-xs sm:text-sm font-bold text-white mt-0.5">
+              <div className="grid grid-cols-3 gap-1.5 sm:gap-2 max-w-xl">
+                <div className="rounded-xl bg-black/45 backdrop-blur-md border border-white/15 px-2 sm:px-3 py-2 min-w-0">
+                  <p className="text-[9px] sm:text-[10px] uppercase tracking-wider text-slate-300 truncate">Run Rate</p>
+                  <p className="font-mono tabular-nums text-[11px] sm:text-sm font-bold text-white mt-0.5 truncate">
                     {activeInnings.runRate.toFixed(2)}
                   </p>
                 </div>
-                <div className="rounded-xl bg-black/45 backdrop-blur-md border border-white/15 px-3 py-2 min-w-0">
-                  <p className="text-[10px] uppercase tracking-wider text-slate-300 truncate">Top Batter</p>
-                  <p className="text-xs sm:text-sm font-semibold text-white truncate mt-0.5">
+                <div className="rounded-xl bg-black/45 backdrop-blur-md border border-white/15 px-2 sm:px-3 py-2 min-w-0">
+                  <p className="text-[9px] sm:text-[10px] uppercase tracking-wider text-slate-300 truncate">Top Batter</p>
+                  <p className="text-[11px] sm:text-sm font-semibold text-white truncate mt-0.5">
                     {topBatter ? `${topBatter.batter.split(' ').at(-1)} ${topBatter.runs}(${topBatter.ballsFaced})` : '—'}
                   </p>
                 </div>
-                <div className="rounded-xl bg-black/45 backdrop-blur-md border border-white/15 px-3 py-2 min-w-0">
-                  <p className="text-[10px] uppercase tracking-wider text-slate-300 truncate">Top Bowler</p>
-                  <p className="text-xs sm:text-sm font-semibold text-white truncate mt-0.5">
+                <div className="rounded-xl bg-black/45 backdrop-blur-md border border-white/15 px-2 sm:px-3 py-2 min-w-0">
+                  <p className="text-[9px] sm:text-[10px] uppercase tracking-wider text-slate-300 truncate">Top Bowler</p>
+                  <p className="text-[11px] sm:text-sm font-semibold text-white truncate mt-0.5">
                     {topBowler ? `${topBowler.bowler.split(' ').at(-1)} ${topBowler.wickets}-${topBowler.runsConceded}` : '—'}
                   </p>
                 </div>

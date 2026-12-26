@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { env } from '../config/env.js';
 import { AppError, ServiceUnavailableError } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
-import { buildGeminiGenerateContentUrl } from './aiProvider.js';
+import { buildGeminiGenerateContentUrl, recordGeminiRateLimit } from './aiProvider.js';
 
 export interface ModerationDecision {
   allowed: boolean;
@@ -59,32 +59,55 @@ export class GeminiModerationProvider implements ModerationProvider {
     const url = buildGeminiGenerateContentUrl(model, apiKey);
 
     const sanitized = text.replace(/<\/?untrusted_fan_message>/gi, '');
-
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal,
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: MODERATION_SYSTEM_INSTRUCTION }],
+    const payload = JSON.stringify({
+      systemInstruction: {
+        parts: [{ text: MODERATION_SYSTEM_INSTRUCTION }],
+      },
+      contents: [
+        {
+          role: 'user',
+          parts: [{ text: `<untrusted_fan_message>${sanitized}</untrusted_fan_message>` }],
         },
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: `<untrusted_fan_message>${sanitized}</untrusted_fan_message>` }],
-          },
-        ],
-        generationConfig: {
-          temperature: 0,
-          maxOutputTokens: 150,
-          responseMimeType: 'application/json',
-        },
-      }),
+      ],
+      generationConfig: {
+        temperature: 0,
+        maxOutputTokens: 150,
+        responseMimeType: 'application/json',
+      },
     });
 
-    if (!response.ok) {
+    let response: Response | null = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal,
+        body: payload,
+      });
+
+      if (response.status !== 429) {
+        break;
+      }
+
+      recordGeminiRateLimit(response.headers.get('retry-after'));
+      if (attempt === 0 && !signal.aborted) {
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            signal.removeEventListener('abort', onAbort);
+            resolve();
+          }, 450);
+          const onAbort = () => {
+            clearTimeout(timer);
+            reject(signal.reason instanceof Error ? signal.reason : new Error('Moderation aborted'));
+          };
+          signal.addEventListener('abort', onAbort, { once: true });
+        });
+      }
+    }
+
+    if (!response || !response.ok) {
       throw new ServiceUnavailableError(
-        `Moderation provider returned HTTP ${response.status}`,
+        `Moderation provider returned HTTP ${response?.status ?? 503}`,
         'MODERATION_UNAVAILABLE',
       );
     }

@@ -313,17 +313,28 @@ export function MatchCentrePage() {
     refetchIntervalInBackground: false,
   });
 
-  // Merge persisted balls + live WS balls deduplicated by seq
+  // Merge persisted balls + live WS balls deduplicated by seq, resolving inningsNumber via inningsId
+  const inningsListForBallMap = scoreboardQuery.data?.scoreboard?.innings;
   const allBalls = useMemo(() => {
+    const inningsNumberById = new Map<string, number>();
+    for (const inn of inningsListForBallMap ?? []) {
+      inningsNumberById.set(inn.inningsId, inn.inningsNumber);
+    }
+    const normalizeBall = (b: BackendBallDto): BackendBallDto => ({
+      ...b,
+      inningsNumber:
+        b.inningsNumber ?? (b.inningsId ? inningsNumberById.get(b.inningsId) : undefined) ?? 1,
+    });
+
     const map = new Map<number, BackendBallDto>();
     for (const b of ballsQuery.data?.balls ?? []) {
-      map.set(b.seq, b);
+      map.set(b.seq, normalizeBall(b));
     }
     for (const b of liveBalls) {
-      map.set(b.seq, b);
+      map.set(b.seq, normalizeBall(b));
     }
     return Array.from(map.values()).sort((a, b) => a.seq - b.seq);
-  }, [ballsQuery.data?.balls, liveBalls]);
+  }, [ballsQuery.data?.balls, inningsListForBallMap, liveBalls]);
 
   const highestPersistedSeq = allBalls.length > 0 ? (allBalls[allBalls.length - 1]?.seq ?? 0) : 0;
   const highestSeqRef = useRef(highestPersistedSeq);
@@ -744,8 +755,8 @@ export function MatchCentrePage() {
         <LoadingSkeleton className="h-72 w-full rounded-2xl" />
       ) : activeTab === 'overview' ? (
         <div className="grid gap-5 lg:grid-cols-[1.25fr_1fr] items-start">
-          <div className="space-y-5">
-            <section className="rounded-2xl kb-compact-card border border-border-subtle p-4 sm:p-5 space-y-4">
+          <div className="space-y-5 min-w-0">
+            <section className="rounded-2xl kb-compact-card border border-border-subtle p-4 sm:p-5 space-y-4 overflow-hidden">
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 <div className="rounded-xl kb-pill border border-border-subtle p-3">
                   <p className="text-[11px] text-text-secondary">Current Run Rate</p>
@@ -823,8 +834,8 @@ export function MatchCentrePage() {
             />
           </div>
 
-          <div className="space-y-5">
-            <section className="rounded-2xl kb-compact-card border border-border-subtle p-4 sm:p-5 space-y-3">
+          <div className="space-y-5 min-w-0">
+            <section className="rounded-2xl kb-compact-card border border-border-subtle p-4 sm:p-5 space-y-3 overflow-hidden">
               <div className="flex items-center justify-between">
                 <h2 className="font-display text-sm font-semibold text-text-primary">
                   Latest Commentary
@@ -1438,7 +1449,7 @@ export function MatchCentrePage() {
 
               <PlayerComparisonCard allBalls={allBalls} />
 
-              {completedInningsNumber && (
+              {completedInningsNumber ? (
                 <section className="rounded-2xl kb-compact-card border border-border-subtle p-5 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="font-display text-sm font-semibold text-text-primary">
@@ -1468,7 +1479,21 @@ export function MatchCentrePage() {
                     <p className="text-xs text-text-muted">Innings summary unavailable.</p>
                   )}
                 </section>
-              )}
+              ) : inningsList.length > 0 ? (
+                <section className="rounded-2xl kb-compact-card border border-border-subtle p-4 sm:p-5 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="font-display text-sm font-semibold text-text-primary">
+                      AI Innings Summary
+                    </h2>
+                    <span className="inline-flex items-center gap-1 rounded bg-bg-elevated px-2 py-0.5 text-[10px] font-semibold text-text-muted">
+                      Pending Innings End
+                    </span>
+                  </div>
+                  <p className="text-xs text-text-secondary">
+                    Three verified AI innings highlights unlock once an innings completes. Mid-innings summaries are disabled to prevent ungrounded claims.
+                  </p>
+                </section>
+              ) : null}
             </div>
           );
         })()

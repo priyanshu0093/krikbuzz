@@ -8,6 +8,7 @@ import {
   GeminiModerationProvider,
   type ModerationProvider,
 } from '../src/ai/chatModeration.service.js';
+import { getGeminiCooldownRemainingMs, resetGeminiCooldownForTests } from '../src/ai/aiProvider.js';
 import { createApp } from '../src/app.js';
 import { signAccessToken } from '../src/auth/jwt.js';
 import {
@@ -320,5 +321,50 @@ describe('Fan Chat, AI Moderation & Rate Limiting (Unit)', () => {
       .send({ text: 'One too many' });
     expect(sixth.status).toBe(429);
     expect(sixth.headers['retry-after']).toBeDefined();
+  });
+
+  it('retries transient HTTP 429 once in GeminiModerationProvider while staying fail-closed', async () => {
+    resetGeminiCooldownForTests();
+    const origKey = process.env['GEMINI_API_KEY'];
+    process.env['GEMINI_API_KEY'] = 'test-gemini-key-only';
+
+    try {
+      const provider = new GeminiModerationProvider();
+      const fetchSpy = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(new Response('{}', { status: 429, headers: { 'retry-after': '8' } }))
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    parts: [{ text: JSON.stringify({ allowed: false, category: 'ABUSE', reason: 'Slur' }) }],
+                  },
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+        );
+
+      const decision = await provider.evaluate('unsafe message', new AbortController().signal);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(decision.allowed).toBe(false);
+      expect(getGeminiCooldownRemainingMs()).toBeGreaterThan(0);
+
+      // If 429 persists after retry, must fail closed with ServiceUnavailableError (503)
+      fetchSpy.mockResolvedValue(new Response('{}', { status: 429 }));
+      await expect(
+        provider.evaluate('safe message', new AbortController().signal),
+      ).rejects.toThrow('Moderation provider returned HTTP 429');
+    } finally {
+      resetGeminiCooldownForTests();
+      if (origKey === undefined) {
+        delete process.env['GEMINI_API_KEY'];
+      } else {
+        process.env['GEMINI_API_KEY'] = origKey;
+      }
+    }
   });
 });

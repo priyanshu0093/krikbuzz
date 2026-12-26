@@ -82,6 +82,11 @@ export async function simulateSingleDelivery(
 
   return withTransaction(
     async (tx) => {
+      // Serialize concurrent delivery ticks per match row to prevent overruns
+      await tx.$queryRaw`
+        SELECT "id" FROM "matches" WHERE "id" = ${matchId} FOR UPDATE
+      `;
+
       const match = await matchRepository.findById(matchId, tx);
       if (!match) {
         throw new NotFoundError(`Match not found: ${matchId}`);

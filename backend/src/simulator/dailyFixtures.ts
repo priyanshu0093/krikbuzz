@@ -202,9 +202,16 @@ const MATCH_FORMAT_POOL: Array<{ label: string; oversPerInnings: number }> = [
   { label: '4th Test', oversPerInnings: 90 },
 ];
 
-export function pickRandomMatchFormat(): { label: string; oversPerInnings: number } {
-  const index = Math.floor(Math.random() * MATCH_FORMAT_POOL.length);
-  return MATCH_FORMAT_POOL[index] ?? MATCH_FORMAT_POOL[0]!;
+export function pickRandomMatchFormat(
+  oversPerInningsFilter?: number,
+): { label: string; oversPerInnings: number } {
+  const candidates =
+    oversPerInningsFilter !== undefined
+      ? MATCH_FORMAT_POOL.filter((f) => f.oversPerInnings === oversPerInningsFilter)
+      : MATCH_FORMAT_POOL;
+  const pool = candidates.length > 0 ? candidates : MATCH_FORMAT_POOL;
+  const index = Math.floor(Math.random() * pool.length);
+  return pool[index] ?? pool[0]!;
 }
 
 const FIXTURE_POOL: BaseFixtureTemplate[] = [

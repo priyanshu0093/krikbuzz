@@ -297,12 +297,13 @@ export class SimulatorManager {
     const activeSlotIds = new Set(activeFixtures.map((f) => f.slotId));
     const db = client ?? getPrismaClient();
 
-    const demoFormat = pickRandomMatchFormat();
+    const demoFormat = pickRandomMatchFormat(20);
     await db.match.updateMany({
       where: { id: 'demo', source: 'SIMULATOR' },
       data: {
         title: `India vs Australia — ${demoFormat.label}`,
         description: `Australia tour of India 2026 • ${demoFormat.label}`,
+        oversPerInnings: demoFormat.oversPerInnings,
       },
     });
 

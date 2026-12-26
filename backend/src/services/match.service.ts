@@ -169,17 +169,28 @@ export class MatchService {
     sinceSeq: number,
     limit = 200,
     client?: PrismaClient,
-  ): Promise<{ balls: Ball[]; hasMore: boolean; nextSeq: number }> {
+  ): Promise<{ balls: Array<Ball & { inningsNumber: number }>; hasMore: boolean; nextSeq: number }> {
     const db = this.getDb(client);
-    const rows = await ballRepository.findByMatchSinceSeq(matchId, sinceSeq, limit + 1, db);
-    if (rows.length === 0) {
+    const [rows, inningsList] = await Promise.all([
+      ballRepository.findByMatchSinceSeq(matchId, sinceSeq, limit + 1, db),
+      db.innings.findMany({
+        where: { matchId },
+        select: { id: true, inningsNumber: true },
+      }),
+    ]);
+    if (rows.length === 0 && inningsList.length === 0) {
       const match = await matchRepository.findById(matchId, db);
       if (!match) {
         throw new NotFoundError(`Match not found: ${matchId}`);
       }
     }
+    const inningsNumberById = new Map(inningsList.map((i) => [i.id, i.inningsNumber]));
     const hasMore = rows.length > limit;
-    const balls = hasMore ? rows.slice(0, limit) : rows;
+    const rawBalls = hasMore ? rows.slice(0, limit) : rows;
+    const balls = rawBalls.map((b) => ({
+      ...b,
+      inningsNumber: inningsNumberById.get(b.inningsId) ?? 1,
+    }));
     const lastBall = balls.at(-1);
 
     return {

@@ -168,11 +168,13 @@ describeIfDb('Match Management & Cricket Data APIs (PostgreSQL)', () => {
     expect(allRes.status).toBe(200);
     expect(allRes.body.balls).toHaveLength(2);
     expect(allRes.body.balls.map((b: { seq: number }) => b.seq)).toEqual([1, 2]);
+    expect(allRes.body.balls.map((b: { inningsNumber?: number }) => b.inningsNumber)).toEqual([1, 1]);
 
     const sinceRes = await request(app).get('/api/matches/demo/balls?since=1');
     expect(sinceRes.status).toBe(200);
     expect(sinceRes.body.balls).toHaveLength(1);
     expect(sinceRes.body.balls[0].seq).toBe(2);
+    expect(sinceRes.body.balls[0].inningsNumber).toBe(1);
   });
 
   it('enforces unique (matchId, seq) and rolls back failed transactions', async () => {

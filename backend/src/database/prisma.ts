@@ -13,7 +13,11 @@ export interface ManagedPrismaClient {
 let singleton: ManagedPrismaClient | null = null;
 
 function resolveDatabaseUrl(overrideUrl?: string): string {
-  const url = overrideUrl ?? env.DATABASE_URL;
+  const url =
+    overrideUrl ??
+    (process.env['NODE_ENV'] === 'test' ? process.env['TEST_DATABASE_URL'] : undefined) ??
+    process.env['DATABASE_URL'] ??
+    env.DATABASE_URL;
   if (!url) {
     throw new Error('DATABASE_URL environment variable is required to connect to PostgreSQL');
   }

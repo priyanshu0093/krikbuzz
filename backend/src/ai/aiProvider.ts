@@ -2,6 +2,36 @@ import { env } from '../config/env.js';
 import { ServiceUnavailableError } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
 
+let geminiCooldownUntilMs = 0;
+
+/**
+ * Records a temporary shared cooldown after Gemini returns HTTP 429 so
+ * non-critical background jobs (AI ball commentary) pause immediately and
+ * preserve RPM quota for interactive fan chat moderation and Ask AI.
+ */
+export function recordGeminiRateLimit(retryAfterHeader?: string | null, fallbackMs = 15_000): number {
+  let cooldownMs = fallbackMs;
+  if (retryAfterHeader) {
+    const parsedSec = Number(retryAfterHeader);
+    if (Number.isFinite(parsedSec) && parsedSec > 0) {
+      cooldownMs = Math.min(30_000, Math.max(2_000, Math.round(parsedSec * 1000)));
+    }
+  }
+  const until = Date.now() + cooldownMs;
+  if (until > geminiCooldownUntilMs) {
+    geminiCooldownUntilMs = until;
+  }
+  return cooldownMs;
+}
+
+export function getGeminiCooldownRemainingMs(): number {
+  return Math.max(0, geminiCooldownUntilMs - Date.now());
+}
+
+export function resetGeminiCooldownForTests(): void {
+  geminiCooldownUntilMs = 0;
+}
+
 export interface AIGenerationOptions {
   systemInstruction: string;
   userPrompt: string;
@@ -72,6 +102,7 @@ export class GeminiProvider implements AIProvider {
     });
 
     if (response.status === 429) {
+      recordGeminiRateLimit(response.headers.get('retry-after'));
       throw new ServiceUnavailableError('AI provider rate limit exceeded', 'AI_RATE_LIMITED');
     }
 

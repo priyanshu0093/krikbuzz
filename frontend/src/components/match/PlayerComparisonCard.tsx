@@ -130,26 +130,30 @@ export function PlayerComparisonCard({ allBalls }: PlayerComparisonCardProps) {
       </div>
 
       {leftBatter && rightBatter && (
-        <div className="grid grid-cols-3 gap-2 rounded-xl border border-border-subtle p-3 text-center text-xs">
-          <div className="font-mono tabular-nums space-y-1">
-            <p className="font-semibold text-text-primary truncate">{leftBatter.name}</p>
-            <p className="text-base font-bold text-accent-cyan">{leftBatter.runs}</p>
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-2 sm:gap-3 rounded-xl border border-border-subtle p-2.5 sm:p-3 text-center text-[11px] sm:text-xs">
+          <div className="min-w-0 font-mono tabular-nums space-y-1">
+            <p className="font-semibold text-text-primary break-words leading-tight min-h-[2rem] flex items-center justify-center">
+              {leftBatter.name}
+            </p>
+            <p className="text-sm sm:text-base font-bold text-accent-cyan">{leftBatter.runs}</p>
             <p className="text-text-secondary">{leftBatter.balls} balls</p>
             <p className="text-text-secondary">{leftBatter.strikeRate} SR</p>
             <p className="text-text-secondary">
               {leftBatter.fours}×4 · {leftBatter.sixes}×6
             </p>
           </div>
-          <div className="flex flex-col justify-center space-y-1.5 text-[11px] uppercase tracking-wider text-text-muted">
-            <span className="h-4" />
+          <div className="flex flex-col justify-center space-y-1.5 text-[10px] sm:text-[11px] uppercase tracking-wider text-text-muted px-1">
+            <span className="min-h-[2rem]" />
             <span>Runs</span>
             <span>Balls</span>
-            <span>Strike Rate</span>
-            <span>Boundaries</span>
+            <span>SR</span>
+            <span>4s / 6s</span>
           </div>
-          <div className="font-mono tabular-nums space-y-1">
-            <p className="font-semibold text-text-primary truncate">{rightBatter.name}</p>
-            <p className="text-base font-bold text-accent-cricketHover">{rightBatter.runs}</p>
+          <div className="min-w-0 font-mono tabular-nums space-y-1">
+            <p className="font-semibold text-text-primary break-words leading-tight min-h-[2rem] flex items-center justify-center">
+              {rightBatter.name}
+            </p>
+            <p className="text-sm sm:text-base font-bold text-accent-cricketHover">{rightBatter.runs}</p>
             <p className="text-text-secondary">{rightBatter.balls} balls</p>
             <p className="text-text-secondary">{rightBatter.strikeRate} SR</p>
             <p className="text-text-secondary">
@@ -161,9 +165,9 @@ export function PlayerComparisonCard({ allBalls }: PlayerComparisonCardProps) {
 
       {/* Head-to-Head Batter vs Bowler */}
       {leftBatter && bowlerList.length > 0 && matchup && (
-        <div className="pt-2 border-t border-border-subtle space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-text-primary">
+        <div className="pt-2 border-t border-border-subtle space-y-2 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+            <span className="text-xs font-semibold text-text-primary break-words">
               Head-to-Head: {leftBatter.name} vs
             </span>
             <select

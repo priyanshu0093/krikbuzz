@@ -114,6 +114,7 @@ export type PredictionStatus = 'OPEN' | 'LOCKED' | 'SCORED';
 export interface BackendBallDto {
   seq: number;
   matchId: string;
+  inningsId?: string;
   inningsNumber: number;
   overNumber: number;
   ballNumber: number;
