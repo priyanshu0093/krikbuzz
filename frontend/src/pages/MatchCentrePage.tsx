@@ -384,10 +384,31 @@ export function MatchCentrePage() {
     void queryClient.invalidateQueries({ queryKey: ['matches'] });
   }, [matchId, queryClient]);
 
+  const handleGapDetected = useCallback(
+    (sinceSeq: number) => {
+      void fetchMatchBalls(matchId, sinceSeq)
+        .then((res) => {
+          if (res.balls.length === 0) return;
+          setLiveBalls((prev) => {
+            const bySeq = new Map(prev.map((b) => [b.seq, b]));
+            for (const b of res.balls) {
+              bySeq.set(b.seq, b);
+            }
+            return Array.from(bySeq.values()).sort((a, b) => a.seq - b.seq);
+          });
+        })
+        .catch(() => {
+          void ballsQuery.refetch();
+        });
+    },
+    [ballsQuery, matchId],
+  );
+
   const ws = useMatchWebSocket({
     matchId,
     initialSince: highestPersistedSeq,
     onBall: handleBall,
+    onGapDetected: handleGapDetected,
     onAICommentary: handleAICommentary,
     onChatMessage: handleChatMessage,
     onLeaderboard: handleLeaderboard,
@@ -550,9 +571,11 @@ export function MatchCentrePage() {
   const wsBadge =
     ws.status === 'connected'
       ? { text: 'Live Stream', icon: Wifi, color: 'text-accent-cricketHover border-accent-cricket/35 bg-accent-cricket/15' }
-      : ws.status === 'reconnecting' || ws.status === 'connecting'
-        ? { text: 'Reconnecting...', icon: Wifi, color: 'text-accent-cyan border-accent-cyan/35 bg-accent-cyan/15' }
-        : null;
+      : ws.status === 'offline'
+        ? { text: 'Offline', icon: Wifi, color: 'text-amber-300 border-amber-500/35 bg-amber-500/15' }
+        : ws.status === 'reconnecting' || ws.status === 'connecting'
+          ? { text: 'Reconnecting...', icon: Wifi, color: 'text-accent-cyan border-accent-cyan/35 bg-accent-cyan/15' }
+          : null;
 
   const WsIcon = wsBadge?.icon ?? null;
 

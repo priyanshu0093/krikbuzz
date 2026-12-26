@@ -15,6 +15,10 @@ const envSchema = z.object({
   DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
   DB_POOL_IDLE_TIMEOUT_MS: z.coerce.number().int().min(1000).default(30_000),
   DB_POOL_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(500).default(5_000),
+  REDIS_ENABLED: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v === 'true')),
   REDIS_URL: z.string().url().optional(),
 
   // JWT & Session Configuration
@@ -45,6 +49,7 @@ const envSchema = z.object({
   WS_HEARTBEAT_INTERVAL_MS: z.coerce.number().int().min(1000).max(120_000).default(30_000),
   WS_MAX_MESSAGE_BYTES: z.coerce.number().int().min(1024).max(1_048_576).default(16_384),
   WS_MAX_CONNECTIONS_PER_USER: z.coerce.number().int().min(1).max(1000).default(10),
+  WS_MAX_CONNECTIONS_PER_IP: z.coerce.number().int().min(1).max(10_000).default(100),
   WS_MAX_BUFFER_SIZE: z.coerce.number().int().min(10).max(10_000).default(500),
   WS_MAX_BUFFERED_BYTES: z.coerce.number().int().min(4096).max(10_485_760).default(1_048_576),
 
@@ -84,3 +89,10 @@ function loadEnv(): EnvConfig {
 }
 
 export const env: EnvConfig = loadEnv();
+
+export function isRedisEnabled(cfg: EnvConfig = env): boolean {
+  if (!cfg.REDIS_URL) {
+    return false;
+  }
+  return cfg.REDIS_ENABLED ?? true;
+}

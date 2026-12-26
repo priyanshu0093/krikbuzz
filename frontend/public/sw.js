@@ -1,12 +1,25 @@
-const CACHE_NAME = 'krikbuzz-offline-v1';
+const CACHE_NAME = 'krikbuzz-offline-v2';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(['/', '/index.html'])));
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(['/', '/index.html']).catch(() => undefined)),
+  );
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((k) => k.startsWith('krikbuzz-offline-') && k !== CACHE_NAME)
+            .map((k) => caches.delete(k)),
+        ),
+      )
+      .then(() => self.clients.claim()),
+  );
 });
 
 self.addEventListener('fetch', (event) => {
@@ -14,16 +27,30 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  const isScoreboardOrStatic =
-    url.pathname.includes('/scoreboard') ||
-    url.pathname.includes('/api/matches') ||
-    url.pathname === '/' ||
-    url.pathname.endsWith('.js') ||
-    url.pathname.endsWith('.css');
 
-  if (!isScoreboardOrStatic) return;
+  // Never intercept Vite dev/HMR assets
+  if (
+    url.pathname.startsWith('/@vite') ||
+    url.pathname.startsWith('/@react-refresh') ||
+    url.pathname.startsWith('/src/') ||
+    url.pathname.startsWith('/node_modules/')
+  ) {
+    return;
+  }
 
-  // Network-first with offline cache fallback for scorecard and app shell
+  const isSameOrigin = url.origin === self.location.origin;
+  const isNavigation = request.mode === 'navigate';
+  const isMatchesApi = url.pathname.includes('/scoreboard') || url.pathname.includes('/api/matches');
+  const isBuiltAsset =
+    isSameOrigin &&
+    url.pathname.startsWith('/assets/') &&
+    (url.pathname.endsWith('.js') || url.pathname.endsWith('.css'));
+
+  if (!isNavigation && !isMatchesApi && !isBuiltAsset) {
+    return;
+  }
+
+  // Network-first with offline cache fallback for scorecard, built assets, and app shell
   event.respondWith(
     fetch(request)
       .then((response) => {
@@ -33,7 +60,15 @@ self.addEventListener('fetch', (event) => {
         }
         return response;
       })
-      .catch(() => caches.match(request).then((cached) => cached || Response.error())),
+      .catch(async () => {
+        const cached = await caches.match(request);
+        if (cached) return cached;
+        if (isNavigation) {
+          const shell = await caches.match('/index.html');
+          if (shell) return shell;
+        }
+        return new Response('Offline', { status: 503, statusText: 'Service Unavailable' });
+      }),
   );
 });
 

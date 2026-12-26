@@ -6,6 +6,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import { createApp } from '../src/app.js';
 import { signAccessToken } from '../src/auth/jwt.js';
+import { env } from '../src/config/env.js';
+import { registerRuntimeMetricsSource } from '../src/controllers/health.controller.js';
 import { OutboxPublisher } from '../src/events/outbox.service.js';
 import { RedisCacheService } from '../src/redis/redisCache.js';
 import { DistributedSimulatorLease } from '../src/redis/simulatorLease.js';
@@ -219,6 +221,41 @@ describe('Distributed Scaling, Outbox, Fencing & Cache (Unit)', () => {
     const readyRes = await request(app).get('/api/health/ready');
     expect([200, 503]).toContain(readyRes.status);
     expect(readyRes.body).toHaveProperty('checks.postgres');
+    expect(['connected', 'disabled', 'unavailable']).toContain(readyRes.body.checks.redis);
+
+    // Distinct Redis readiness states ('disabled', 'connected', 'unavailable') without crashing API
+    const mutableEnv = env as unknown as {
+      REDIS_ENABLED?: boolean;
+      REDIS_URL?: string;
+    };
+    const origRedisEnabled = mutableEnv.REDIS_ENABLED;
+    const origRedisUrl = mutableEnv.REDIS_URL;
+    try {
+      const mockHealthyRedis = {
+        status: 'ready',
+        ping: vi.fn().mockResolvedValue('PONG'),
+      } as unknown as Redis;
+      mutableEnv.REDIS_URL = 'redis://127.0.0.1:6379';
+      mutableEnv.REDIS_ENABLED = true;
+      registerRuntimeMetricsSource({
+        getWsMetrics: () => null,
+        getRedisPublisher: () => mockHealthyRedis,
+        getRedisStatus: () => 'ready',
+      });
+      const connectedReady = await request(app).get('/api/health/ready');
+      expect(connectedReady.body.checks.redis).toBe('connected');
+
+      registerRuntimeMetricsSource({
+        getWsMetrics: () => null,
+        getRedisPublisher: () => ({ status: 'reconnecting' } as unknown as Redis),
+        getRedisStatus: () => 'unavailable',
+      });
+      const unavailableReady = await request(app).get('/api/health/ready');
+      expect(unavailableReady.body.checks.redis).toBe('unavailable');
+    } finally {
+      mutableEnv.REDIS_ENABLED = origRedisEnabled;
+      mutableEnv.REDIS_URL = origRedisUrl;
+    }
   });
 
   it('fans out across two backend WS instances with 50 total clients (25 per instance), zero missing/duplicates, <1s latency', async () => {

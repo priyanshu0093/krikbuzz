@@ -7,7 +7,7 @@ import WebSocket from 'ws';
 import { createApp } from '../src/app.js';
 import { signAccessToken } from '../src/auth/jwt.js';
 import { env } from '../src/config/env.js';
-import { ballRepository, matchRepository, userRepository } from '../src/repositories/index.js';
+import { ballRepository, inningsRepository, matchRepository, userRepository } from '../src/repositories/index.js';
 import type { BallEventPayload } from '../src/simulator/deliveryGenerator.js';
 import { attachWebSocketServer, type WsServerRuntime } from '../src/ws/wsServer.js';
 
@@ -256,6 +256,22 @@ describe('WebSocket Hub, Auth, Replay & 50-Client Load (Unit)', () => {
     try {
       vi.spyOn(userRepository, 'findById').mockResolvedValue(makeUser({ role: 'ADMIN' }));
       vi.spyOn(matchRepository, 'findById').mockResolvedValue(makeMatch());
+      vi.spyOn(inningsRepository, 'findByMatchId').mockResolvedValue([
+        {
+          id: 'inn-1',
+          matchId: 'demo',
+          inningsNumber: 1,
+          battingTeam: 'India',
+          bowlingTeam: 'Australia',
+          totalRuns: 0,
+          totalWickets: 0,
+          legalBalls: 0,
+          extras: 0,
+          status: 'IN_PROGRESS',
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ]);
 
       let resolveReplay!: (rows: Ball[]) => void;
       const replayPromise = new Promise<Ball[]>((resolve) => {
@@ -356,6 +372,119 @@ describe('WebSocket Hub, Auth, Replay & 50-Client Load (Unit)', () => {
       await new Promise((r) => setTimeout(r, 30));
       expect(runtime.hub.getMetrics().activeConnections).toBe(0);
     } finally {
+      await stopTestServer(server, runtime);
+    }
+  });
+
+  it('validates Origin header, handles ping/pong & malformed frames, allows multiple tabs, and resolves Innings 2 during replay', async () => {
+    const mutableEnv = env as unknown as {
+      CORS_ORIGIN: string;
+      WS_MAX_CONNECTIONS_PER_IP: number;
+    };
+    const origCors = mutableEnv.CORS_ORIGIN;
+    const origIpCap = mutableEnv.WS_MAX_CONNECTIONS_PER_IP;
+    mutableEnv.CORS_ORIGIN = 'https://krikbuzz-frontend-swart.vercel.app';
+
+    const { server, runtime, port } = await startTestServer();
+    try {
+      vi.spyOn(userRepository, 'findById').mockResolvedValue(makeUser());
+      vi.spyOn(matchRepository, 'findById').mockResolvedValue(makeMatch());
+      vi.spyOn(inningsRepository, 'findByMatchId').mockResolvedValue([
+        {
+          id: 'inn-1',
+          matchId: 'demo',
+          inningsNumber: 1,
+          battingTeam: 'India',
+          bowlingTeam: 'Australia',
+          totalRuns: 150,
+          totalWickets: 4,
+          legalBalls: 120,
+          extras: 5,
+          status: 'COMPLETED',
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+        {
+          id: 'inn-2',
+          matchId: 'demo',
+          inningsNumber: 2,
+          battingTeam: 'Australia',
+          bowlingTeam: 'India',
+          totalRuns: 12,
+          totalWickets: 0,
+          legalBalls: 6,
+          extras: 0,
+          status: 'IN_PROGRESS',
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ]);
+      vi.spyOn(ballRepository, 'findByMatchSinceSeq').mockResolvedValue([
+        { ...makeBallRow(121), inningsId: 'inn-2' },
+      ]);
+
+      const token = signAccessToken({ id: 'user-1', role: 'FAN' });
+
+      // Untrusted browser Origin must be rejected (403)
+      await expect(
+        new Promise((resolve, reject) => {
+          const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?matchId=demo&since=120`, {
+            headers: {
+              Authorization: `Bearer ${token}`,
+              Origin: 'https://evil.example.com',
+            },
+          });
+          ws.on('open', () => resolve('opened'));
+          ws.on('unexpected-response', (_req, res) => reject(res.statusCode));
+        }),
+      ).rejects.toBe(403);
+
+      // Multiple tabs (3 sockets for same user) with trusted Origin resolve inningsNumber=2 and reply to ping
+      const tab1Msgs: Record<string, unknown>[] = [];
+      const tab2Msgs: Record<string, unknown>[] = [];
+      const tabs = await Promise.all([0, 1, 2].map((tabIdx) =>
+        new Promise<WebSocket>((resolve, reject) => {
+          const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?matchId=demo&since=120`, {
+            headers: {
+              Authorization: `Bearer ${token}`,
+              Origin: 'https://krikbuzz-frontend-swart.vercel.app',
+            },
+          });
+          ws.on('open', () => resolve(ws));
+          ws.on('error', reject);
+          ws.on('message', (raw) => {
+            const parsed = JSON.parse(raw.toString()) as Record<string, unknown>;
+            if (tabIdx === 0) tab1Msgs.push(parsed);
+            if (tabIdx === 1) tab2Msgs.push(parsed);
+          });
+        }),
+      ));
+
+      await new Promise((r) => setTimeout(r, 40));
+      expect(tab1Msgs[0]?.['inningsNumber']).toBe(2);
+      expect(tab2Msgs[0]?.['inningsNumber']).toBe(2);
+
+      // Send malformed frame + ping frame
+      tabs[0]!.send('not-valid-json');
+      tabs[0]!.send(JSON.stringify({ type: 'ping' }));
+      await new Promise((r) => setTimeout(r, 30));
+      expect(tab1Msgs.some((m) => m['type'] === 'pong')).toBe(true);
+
+      // Per-IP cap rejection when exceeded
+      mutableEnv.WS_MAX_CONNECTIONS_PER_IP = 3;
+      const tokenOther = signAccessToken({ id: 'user-2', role: 'FAN' });
+      const closedCode = await new Promise<number>((resolve) => {
+        const ws4 = new WebSocket(`ws://127.0.0.1:${port}/ws?matchId=demo&since=120`, {
+          headers: { Authorization: `Bearer ${tokenOther}` },
+        });
+        ws4.on('close', (code) => resolve(code));
+      });
+      expect(closedCode).toBe(1008);
+
+      for (const ws of tabs) ws.close();
+    } finally {
+      mutableEnv.CORS_ORIGIN = origCors;
+      mutableEnv.WS_MAX_CONNECTIONS_PER_IP = origIpCap;
       await stopTestServer(server, runtime);
     }
   });

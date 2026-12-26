@@ -568,4 +568,49 @@ describe('Krikbuzz Live Frontend Tests', () => {
     expect(screen.getByText('161/7')).toBeInTheDocument();
     expect(screen.getByText('India won by 30 runs')).toBeInTheDocument();
   });
+
+  it('auto-refreshes expired JWT tokens on Ask AI 401 and retries cleanly', async () => {
+    useAuthStore.getState().setSession(
+      { id: 'u1', name: 'Fan User', email: 'fan@example.com', role: 'FAN' },
+      'expired-jwt-token',
+    );
+
+    const user = userEvent.setup();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const headers = new Headers(init?.headers);
+      if (url.includes('/api/auth/refresh')) {
+        return new Response(
+          JSON.stringify({
+            token: 'fresh-jwt-token',
+            user: { id: 'u1', name: 'Fan User', email: 'fan@example.com', role: 'FAN' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/api/matches/demo/ask')) {
+        if (headers.get('Authorization') === 'Bearer expired-jwt-token') {
+          return new Response(
+            JSON.stringify({
+              error: { code: 'UNAUTHORIZED', message: 'Invalid or expired authentication token' },
+            }),
+            { status: 401, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(
+          JSON.stringify({ answer: 'India are 140/2 after 15.0 overs.' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    renderWithProviders(<AskAIPanel matchId="demo" />);
+
+    await user.click(screen.getByRole('button', { name: 'What is the current score?' }));
+
+    expect(await screen.findByText('India are 140/2 after 15.0 overs.')).toBeInTheDocument();
+    expect(useAuthStore.getState().accessToken).toBe('fresh-jwt-token');
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+  });
 });
