@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { frontendEnv } from '@/config/env';
+import { ApiClientError } from '@/services/apiClient';
 import {
   requestWsTicket,
   type BackendBallDto,
@@ -14,6 +15,7 @@ export type WsConnectionStatus =
   | 'connecting'
   | 'connected'
   | 'reconnecting'
+  | 'offline'
   | 'disconnected';
 
 export interface WsAICommentaryEvent {
@@ -28,6 +30,7 @@ interface UseMatchWebSocketOptions {
   initialSince?: number;
   enabled?: boolean;
   onBall?: (ball: BackendBallDto) => void;
+  onGapDetected?: (sinceSeq: number) => void;
   onAICommentary?: (event: WsAICommentaryEvent) => void;
   onChatMessage?: (message: BackendChatMessageDto) => void;
   onLeaderboard?: (leaderboard: BackendLeaderboardEntry[]) => void;
@@ -35,12 +38,14 @@ interface UseMatchWebSocketOptions {
 }
 
 const MAX_BACKOFF_MS = 30_000;
+const MAX_SEEN_SEQS = 600;
 
 export function useMatchWebSocket({
   matchId,
   initialSince = 0,
   enabled = true,
   onBall,
+  onGapDetected,
   onAICommentary,
   onChatMessage,
   onLeaderboard,
@@ -55,12 +60,20 @@ export function useMatchWebSocket({
 
   const callbacksRef = useRef({
     onBall,
+    onGapDetected,
     onAICommentary,
     onChatMessage,
     onLeaderboard,
     onScoreUpdate,
   });
-  callbacksRef.current = { onBall, onAICommentary, onChatMessage, onLeaderboard, onScoreUpdate };
+  callbacksRef.current = {
+    onBall,
+    onGapDetected,
+    onAICommentary,
+    onChatMessage,
+    onLeaderboard,
+    onScoreUpdate,
+  };
 
   useEffect(() => {
     if (initialSince > lastSeqRef.current) {
@@ -85,14 +98,53 @@ export function useMatchWebSocket({
     let reconnectTimer: number | null = null;
     let attempt = 0;
 
+    const clearReconnectTimer = () => {
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+    };
+
+    const closeCurrentSocket = () => {
+      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+        ws.close();
+      }
+      ws = null;
+    };
+
+    const scheduleReconnect = () => {
+      if (cancelled) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setStatus('offline');
+        return;
+      }
+      clearReconnectTimer();
+      attempt += 1;
+      const baseDelay = Math.min(1000 * 2 ** (attempt - 1), MAX_BACKOFF_MS);
+      const jitter = Math.floor(Math.random() * 500);
+      setStatus('reconnecting');
+      reconnectTimer = window.setTimeout(() => {
+        void connect();
+      }, baseDelay + jitter);
+    };
+
     const connect = async () => {
       if (cancelled) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setStatus('offline');
+        return;
+      }
+
       setStatus(attempt === 0 ? 'connecting' : 'reconnecting');
 
       try {
         await requestWsTicket();
-      } catch {
+      } catch (err) {
         if (cancelled) return;
+        if (err instanceof ApiClientError && err.status === 401) {
+          setStatus('auth_required');
+          return;
+        }
         scheduleReconnect();
         return;
       }
@@ -127,7 +179,16 @@ export function useMatchWebSocket({
             if (seq <= lastSeqRef.current || seenSeqsRef.current.has(seq)) {
               return;
             }
+            if (lastSeqRef.current > 0 && seq > lastSeqRef.current + 1) {
+              callbacksRef.current.onGapDetected?.(lastSeqRef.current);
+            }
             seenSeqsRef.current.add(seq);
+            if (seenSeqsRef.current.size > MAX_SEEN_SEQS) {
+              const cutoff = seq - 500;
+              for (const s of seenSeqsRef.current) {
+                if (s < cutoff) seenSeqsRef.current.delete(s);
+              }
+            }
             lastSeqRef.current = seq;
             setLastSeq(seq);
             callbacksRef.current.onBall?.(payload as unknown as BackendBallDto);
@@ -159,26 +220,31 @@ export function useMatchWebSocket({
       };
     };
 
-    const scheduleReconnect = () => {
+    const handleOffline = () => {
       if (cancelled) return;
-      attempt += 1;
-      const delayMs = Math.min(1000 * 2 ** (attempt - 1), MAX_BACKOFF_MS);
-      setStatus('reconnecting');
-      reconnectTimer = window.setTimeout(() => {
-        void connect();
-      }, delayMs);
+      clearReconnectTimer();
+      closeCurrentSocket();
+      setStatus('offline');
     };
+
+    const handleOnline = () => {
+      if (cancelled) return;
+      clearReconnectTimer();
+      attempt = 0;
+      void connect();
+    };
+
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
 
     void connect();
 
     return () => {
       cancelled = true;
-      if (reconnectTimer !== null) {
-        window.clearTimeout(reconnectTimer);
-      }
-      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
-        ws.close();
-      }
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+      clearReconnectTimer();
+      closeCurrentSocket();
       setStatus('disconnected');
     };
   }, [matchId, enabled, authStatus]);

@@ -3,7 +3,7 @@ import type { Duplex } from 'node:stream';
 import type { PrismaClient } from '@prisma/client';
 import { WebSocketServer } from 'ws';
 import type { AICommentaryEvent } from '../ai/aiQueue.service.js';
-import { env } from '../config/env.js';
+import { env, isRedisEnabled } from '../config/env.js';
 import type { ChatBroadcastEvent } from '../services/chat.service.js';
 import type { LeaderboardUpdateEvent } from '../services/prediction.service.js';
 import type { BallEventPayload } from '../simulator/deliveryGenerator.js';
@@ -59,25 +59,39 @@ export async function attachWebSocketServer(
 
   hub.startHeartbeat(options.heartbeatIntervalMs ?? env.WS_HEARTBEAT_INTERVAL_MS);
 
-  const redisUrl = options.redisUrl ?? env.REDIS_URL;
-  if (redisUrl) {
+  const explicitRedisUrl = options.redisUrl;
+  const shouldConnectRedis =
+    explicitRedisUrl !== undefined
+      ? Boolean(explicitRedisUrl)
+      : isRedisEnabled();
+  const redisUrl = explicitRedisUrl ?? env.REDIS_URL;
+
+  if (shouldConnectRedis && redisUrl) {
     try {
-      await redisBridge.connect(
-        redisUrl,
-        (remoteEvent) => {
-          hub.broadcastBall(remoteEvent);
-        },
-        (remoteLeaderboard) => {
-          hub.broadcastLeaderboard(remoteLeaderboard);
-        },
-        (remoteChat) => {
-          hub.broadcastChatMessage(remoteChat);
-        },
-        (remoteCommentary) => {
-          hub.broadcastAICommentary(remoteCommentary);
-        },
-      );
+      await Promise.race([
+        redisBridge.connect(
+          redisUrl,
+          (remoteEvent) => {
+            hub.broadcastBall(remoteEvent);
+          },
+          (remoteLeaderboard) => {
+            hub.broadcastLeaderboard(remoteLeaderboard);
+          },
+          (remoteChat) => {
+            hub.broadcastChatMessage(remoteChat);
+          },
+          (remoteCommentary) => {
+            hub.broadcastAICommentary(remoteCommentary);
+          },
+        ),
+        new Promise<never>((_resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('Redis startup connection timeout')), 3500);
+          timer.unref();
+        }),
+      ]);
     } catch (err) {
+      await redisBridge.disconnect();
+      redisBridge.markUnavailable();
       logger.error({ err }, 'Failed to connect Redis Pub/Sub bridge; continuing in single-instance mode');
     }
   }

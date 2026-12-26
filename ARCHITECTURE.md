@@ -124,6 +124,22 @@ sequenceDiagram
 ```
 
 - **Redis Pub/Sub**: `RedisPubSubBridge` (`backend/src/ws/redisPubSub.ts`) uses separate `pub` and `sub` `ioredis` clients on `krikbuzz:match:<matchId>:balls` with `originInstanceId` filtering to prevent echo loops across instances. PostgreSQL remains the durable source of truth for replay.
+- **Deployment Mode Toggle (`REDIS_ENABLED` + `REDIS_URL`)**:
+  - When `REDIS_ENABLED=false` (default on Render Free single-instance), Redis is bypassed cleanly and `GET /api/health/ready` reports `checks.redis: "disabled"`.
+  - When enabled and healthy, `GET /api/health/ready` reports `checks.redis: "connected"`.
+  - If Redis becomes unreachable (`checks.redis: "unavailable"`), `GET /api/health/ready` reports `status: "degraded"` (`200` while PostgreSQL is up) and falls back cleanly to single-instance `WsHub`, in-memory rate limits, and PostgreSQL queries without crashing the API or simulator.
+- **Frontend Reconnect, Heartbeat & Security (`Phase 2`)**:
+  - Browser connections authenticate via single-use `HttpOnly` cookie (`kb_ws_ticket`, `SameSite=None; Secure` in production) and validate browser `Origin` headers against `CORS_ORIGIN` on upgrade; `apiClient.ts` performs single-flight `/api/auth/refresh` recovery on `401` so expired 15-minute access JWTs do not break `Ask AI` or cause endless WS reconnect loops.
+  - `WsHub` sends `ping/pong` heartbeats (`WS_HEARTBEAT_INTERVAL_MS`), enforces `WS_MAX_CONNECTIONS_PER_USER` and `WS_MAX_CONNECTIONS_PER_IP`, bounds per-client replay buffers (`WS_MAX_BUFFER_SIZE`, `WS_MAX_BUFFERED_BYTES`), resolves per-ball `inningsNumber` from `innings` during replay, and disconnects slow consumers with `1013` so they recover cleanly via `?since=<seq>`.
+  - Frontend `useMatchWebSocket` uses exponential backoff with jitter, listens to browser `offline`/`online` events, detects live sequence gaps (`seq > lastSeq + 1`), and catches up via `GET /api/matches/:id/balls?since=<seq>`.
+
+---
+
+## Sequence-Number Strategy
+
+- Every `matches` row maintains an atomic monotonic counter `next_ball_seq`.
+- Inside `simulateSingleDelivery()` (`backend/src/simulator/matchSimulator.ts`), the transaction acquires a row lock (`SELECT "id" FROM "matches" WHERE "id" = $id FOR UPDATE`), verifies the innings has not hit `maxLegalBalls`, atomically increments `next_ball_seq` (`RETURNING`), and inserts the immutable `Ball` row with unique `(match_id, seq)`.
+- Because `seq` is monotonically assigned inside the same ACID database transaction as the `Ball` write, reconnect replay (`seq > since`) is strictly ordered, gap-free per match, and immune to timestamp skew or cross-instance race conditions.
 
 ---
 
@@ -144,3 +160,20 @@ flowchart LR
 - **Distributed Simulator Ownership & Fencing**: `DistributedSimulatorLease` (`backend/src/redis/simulatorLease.ts`) uses atomic Lua `SET NX PX` + `INCR` fencing tokens synced to `matches.simulator_fence_token`. PostgreSQL rejects any stale simulator whose `fenceToken` no longer matches.
 - **Transactional Outbox**: `OutboxEvent` (`backend/src/events/outbox.service.ts`) persists ball/leaderboard events atomically alongside `Ball` writes and claims pending events with `FOR UPDATE SKIP LOCKED`, marking `PUBLISHED` only after publication succeeds.
 - **Redis Caching**: `RedisCacheService` (`backend/src/redis/redisCache.ts`) caches scoreboards (5s TTL) and leaderboards (10s TTL) with match-scoped invalidation and transparent PostgreSQL fallback during Redis outages.
+
+---
+
+## System Walkthrough Q&A Reference
+
+1. **How does a reconnecting fan receive missed balls?**
+   The frontend (`useMatchWebSocket`) tracks `lastSeqRef` (the highest contiguous `seq` processed) and reconnects to `/ws?matchId=<id>&since=<lastSeq>` with exponential backoff + jitter (or triggers HTTP gap catch-up on sequence jumps). On the server, `WsHub.handleConnection` registers the socket immediately in `REPLAYING` state so live broadcasts arriving during replay are buffered into a bounded per-client queue, batches persisted balls `WHERE seq > since ORDER BY seq ASC` from PostgreSQL (resolving `inningsNumber`), drains buffered events strictly skipping `seq <= lastSentSeq`, and then promotes the socket to `LIVE`.
+2. **How do you prevent AI from inventing match statistics?**
+   - Deterministic scorecard and Ask the Match resolvers compute stats straight from persisted PostgreSQL `balls`/`innings` rows first.
+   - Any LLM-generated text (`aiCommentary.service.ts`, `aiInningsSummary.service.ts`, `matchQuestion.service.ts`) passes through `validateCommentaryText` (checking runs/wicket consistency) and `validateGroundedNumericClaims` (verifying every number in the AI output exists in the serialized grounded DB facts set); unverified claims or incomplete innings (`HTTP 422`) are rejected cleanly and replaced with deterministic database-computed facts or explicit insufficiency messages.
+3. **What breaks first at 100,000 concurrent fans?**
+   - First, a **single Node.js/Render process** will hit open file-descriptor / socket limits, memory pressure from 100k TLS/WebSocket state objects + JSON serialization overhead, and Render Free single-instance bandwidth limits (`WEB_CONCURRENCY=1`).
+   - Second, without Redis enabled, horizontal scale-out across multiple backend nodes breaks shared WS fanout and simulator ownership, while 100k reconnecting clients querying PostgreSQL simultaneously (`since=0` + `/scoreboard`) would saturate `DB_POOL_MAX=10` unless fronted by read replicas, Redis scoreboard/ball-window caching, and jittered reconnects.
+4. **How does Redis Pub/Sub help across multiple backend instances?**
+   Each backend node keeps local WebSocket connections in memory (`WsHub`). When Instance A persists a new ball, chat message, leaderboard update, or AI commentary, it fans out to its local sockets AND publishes an envelope `{ originInstanceId, event }` to `krikbuzz:match:<matchId>:balls`. Instance B subscribes to the channel pattern, ignores envelopes matching its own `originInstanceId` (preventing echo loops), and broadcasts the remote event to fans connected to Instance B in milliseconds.
+5. **Why is PostgreSQL the source of truth instead of Redis?**
+   Redis Pub/Sub is fire-and-forget (at-most-once with zero persistence if a subscriber disconnects or Redis restarts) and cannot enforce relational ACID invariants. PostgreSQL provides durable `balls` storage with unique `(match_id, seq)`, atomic sequence allocation, transactional prediction settlement ledgers (`prediction_settlements`), and deterministic catch-up queries (`seq > since`), while Redis acts strictly as a low-latency ephemeral pub/sub bus, cache, and lease coordinator.

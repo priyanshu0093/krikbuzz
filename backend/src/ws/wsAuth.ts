@@ -2,8 +2,28 @@ import crypto from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { PrismaClient, UserRole } from '@prisma/client';
 import { verifyAccessToken } from '../auth/jwt.js';
+import { env } from '../config/env.js';
 import { matchRepository, userRepository } from '../repositories/index.js';
 import { logger } from '../utils/logger.js';
+
+function getAllowedWsOrigins(): Set<string> | '*' {
+  const raw = env.CORS_ORIGIN.trim();
+  if (raw === '*') return '*';
+  return new Set(
+    raw
+      .split(',')
+      .map((o) => o.trim())
+      .filter(Boolean),
+  );
+}
+
+function extractClientIp(req: IncomingMessage): string {
+  const forwarded = req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim().length > 0) {
+    return forwarded.split(',')[0]!.trim();
+  }
+  return req.socket.remoteAddress ?? 'unknown';
+}
 
 export const WS_TICKET_COOKIE_NAME = 'kb_ws_ticket';
 const WS_TICKET_TTL_MS = 30_000;
@@ -71,6 +91,7 @@ export interface WsAuthenticatedClient {
   role: UserRole;
   matchId: string;
   since: number;
+  ip: string;
 }
 
 export class WsHandshakeError extends Error {
@@ -90,6 +111,15 @@ export async function authenticateWsUpgrade(
 
   if (url.pathname !== '/ws') {
     throw new WsHandshakeError(404, 'Not found');
+  }
+
+  const originHeader = req.headers['origin'];
+  if (typeof originHeader === 'string' && originHeader.trim().length > 0) {
+    const allowedOrigins = getAllowedWsOrigins();
+    if (allowedOrigins !== '*' && !allowedOrigins.has(originHeader.trim())) {
+      logger.warn({ origin: originHeader }, 'Rejected WebSocket upgrade from untrusted origin');
+      throw new WsHandshakeError(403, 'Untrusted WebSocket origin');
+    }
   }
 
   const matchId = url.searchParams.get('matchId')?.trim();
@@ -156,5 +186,6 @@ export async function authenticateWsUpgrade(
     role: user.role,
     matchId: match.id,
     since,
+    ip: extractClientIp(req),
   };
 }

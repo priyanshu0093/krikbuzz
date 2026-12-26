@@ -23,14 +23,26 @@ export type RemoteLeaderboardHandler = (event: LeaderboardUpdateEvent) => void;
 export type RemoteChatHandler = (event: ChatBroadcastEvent) => void;
 export type RemoteCommentaryHandler = (event: AICommentaryEvent) => void;
 
+export type RedisBridgeStatus =
+  | 'disabled'
+  | 'connecting'
+  | 'ready'
+  | 'reconnecting'
+  | 'unavailable'
+  | 'disconnected';
+
 export class RedisPubSubBridge {
   public readonly instanceId = crypto.randomUUID();
   private pub: Redis | null = null;
   private sub: Redis | null = null;
-  private status: 'disabled' | 'connecting' | 'ready' | 'reconnecting' | 'disconnected' = 'disabled';
+  private status: RedisBridgeStatus = 'disabled';
 
-  getStatus(): string {
+  getStatus(): RedisBridgeStatus {
     return this.status;
+  }
+
+  markUnavailable(): void {
+    this.status = 'unavailable';
   }
 
   getPublisherClient(): Redis | null {
@@ -57,17 +69,22 @@ export class RedisPubSubBridge {
 
     this.pub = new Redis(redisUrl, {
       lazyConnect: true,
+      connectTimeout: 3000,
       maxRetriesPerRequest: 3,
       retryStrategy,
     });
 
     this.sub = new Redis(redisUrl, {
       lazyConnect: true,
+      connectTimeout: 3000,
       maxRetriesPerRequest: null,
       retryStrategy,
     });
 
     this.pub.on('error', (err) => {
+      if (this.status === 'connecting') {
+        this.status = 'unavailable';
+      }
       logger.error({ err, role: 'publisher' }, 'Redis publisher error');
     });
     this.pub.on('reconnecting', () => {
@@ -76,6 +93,9 @@ export class RedisPubSubBridge {
     });
 
     this.sub.on('error', (err) => {
+      if (this.status === 'connecting') {
+        this.status = 'unavailable';
+      }
       logger.error({ err, role: 'subscriber' }, 'Redis subscriber error');
     });
     this.sub.on('reconnecting', () => {

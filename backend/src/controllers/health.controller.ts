@@ -1,7 +1,7 @@
 import type { Request, Response } from 'express';
 import { aiQueueService } from '../ai/aiQueue.service.js';
 import { chatModerationService } from '../ai/chatModeration.service.js';
-import { env } from '../config/env.js';
+import { env, isRedisEnabled } from '../config/env.js';
 import { checkDatabaseHealth } from '../database/prisma.js';
 import { outboxPublisher } from '../events/outbox.service.js';
 import { chatRateLimiterStore } from '../middleware/chatRateLimit.js';
@@ -29,15 +29,27 @@ export function getHealth(_req: Request, res: Response): void {
 export async function getReadiness(_req: Request, res: Response): Promise<void> {
   const dbHealthy = env.DATABASE_URL ? await checkDatabaseHealth() : false;
   const redisPub = metricsSource?.getRedisPublisher() ?? null;
-  const redisRequired = Boolean(env.REDIS_URL);
-  const redisHealthy = redisRequired ? await checkRedisHealth(redisPub) : true;
+  const redisStatus = metricsSource?.getRedisStatus();
+  const redisEnabled = isRedisEnabled() || Boolean(redisPub) || redisStatus === 'unavailable';
+  const redisHealthy = redisEnabled ? await checkRedisHealth(redisPub) : true;
 
-  const ready = dbHealthy && redisHealthy;
-  res.status(ready ? 200 : 503).json({
-    status: ready ? 'ready' : 'not_ready',
+  const redisCheck: 'connected' | 'disabled' | 'unavailable' = !redisEnabled
+    ? 'disabled'
+    : redisHealthy
+      ? 'connected'
+      : 'unavailable';
+
+  const status: 'ready' | 'degraded' | 'not_ready' = !dbHealthy
+    ? 'not_ready'
+    : redisCheck === 'unavailable'
+      ? 'degraded'
+      : 'ready';
+
+  res.status(dbHealthy ? 200 : 503).json({
+    status,
     checks: {
       postgres: dbHealthy ? 'up' : 'down',
-      redis: redisRequired ? (redisHealthy ? 'up' : 'down') : 'disabled',
+      redis: redisCheck,
     },
   });
 }

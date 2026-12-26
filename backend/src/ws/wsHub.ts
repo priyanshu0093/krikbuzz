@@ -2,7 +2,7 @@ import type { Ball, PrismaClient } from '@prisma/client';
 import { WebSocket } from 'ws';
 import { env } from '../config/env.js';
 import type { AICommentaryEvent } from '../ai/aiQueue.service.js';
-import { ballRepository } from '../repositories/index.js';
+import { ballRepository, inningsRepository } from '../repositories/index.js';
 import type { ChatBroadcastEvent } from '../services/chat.service.js';
 import type { LeaderboardUpdateEvent } from '../services/prediction.service.js';
 import type { BallEventPayload } from '../simulator/deliveryGenerator.js';
@@ -14,6 +14,7 @@ type ClientStreamState = 'REPLAYING' | 'LIVE';
 interface ClientConnection {
   ws: WebSocket;
   userId: string;
+  ip: string;
   matchId: string;
   state: ClientStreamState;
   lastSentSeq: number;
@@ -57,6 +58,7 @@ function ballRowToEvent(ball: Ball, inningsNumber: number): BallEventPayload {
 export class WsHub {
   private readonly matchSubscribers = new Map<string, Set<ClientConnection>>();
   private readonly userConnections = new Map<string, Set<ClientConnection>>();
+  private readonly ipConnections = new Map<string, Set<ClientConnection>>();
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private eventsBroadcast = 0;
   private replayCount = 0;
@@ -109,9 +111,17 @@ export class WsHub {
       return;
     }
 
+    const existingIpConns = this.ipConnections.get(auth.ip);
+    if (existingIpConns && existingIpConns.size >= env.WS_MAX_CONNECTIONS_PER_IP) {
+      logger.warn({ ip: auth.ip }, 'Per-IP WebSocket connection limit exceeded');
+      ws.close(1008, 'Maximum concurrent WebSocket connections per IP exceeded');
+      return;
+    }
+
     const conn: ClientConnection = {
       ws,
       userId: auth.userId,
+      ip: auth.ip,
       matchId: auth.matchId,
       state: 'REPLAYING',
       lastSentSeq: auth.since,
@@ -124,6 +134,19 @@ export class WsHub {
 
     ws.on('pong', () => {
       conn.isAlive = true;
+    });
+
+    ws.on('message', (raw) => {
+      conn.isAlive = true;
+      try {
+        const text = raw.toString();
+        const parsed = JSON.parse(text) as { type?: string };
+        if (parsed?.type === 'ping' && conn.ws.readyState === WebSocket.OPEN) {
+          conn.ws.send(JSON.stringify({ type: 'pong', ts: Date.now() }));
+        }
+      } catch {
+        // Safely ignore malformed client messages without terminating stream
+      }
     });
 
     ws.on('close', () => {
@@ -164,13 +187,17 @@ export class WsHub {
           break;
         }
 
-        if (inningsNumberById.size === 0 && db) {
-          const inningsList = await db.innings.findMany({
-            where: { matchId: conn.matchId },
-            select: { id: true, inningsNumber: true },
-          });
-          for (const inn of inningsList) {
-            inningsNumberById.set(inn.id, inn.inningsNumber);
+        if (inningsNumberById.size === 0) {
+          try {
+            const inningsList = await inningsRepository.findByMatchId(conn.matchId, db);
+            for (const inn of inningsList) {
+              inningsNumberById.set(inn.id, inn.inningsNumber);
+            }
+          } catch (innErr) {
+            logger.warn(
+              { err: innErr, matchId: conn.matchId },
+              'Could not load innings lookup during WS replay; defaulting inningsNumber to 1',
+            );
           }
         }
 
@@ -381,6 +408,13 @@ export class WsHub {
       this.userConnections.set(conn.userId, userSet);
     }
     userSet.add(conn);
+
+    let ipSet = this.ipConnections.get(conn.ip);
+    if (!ipSet) {
+      ipSet = new Set();
+      this.ipConnections.set(conn.ip, ipSet);
+    }
+    ipSet.add(conn);
   }
 
   private removeConnection(conn: ClientConnection): void {
@@ -399,6 +433,14 @@ export class WsHub {
         this.userConnections.delete(conn.userId);
       }
     }
+
+    const ipSet = this.ipConnections.get(conn.ip);
+    if (ipSet) {
+      ipSet.delete(conn);
+      if (ipSet.size === 0) {
+        this.ipConnections.delete(conn.ip);
+      }
+    }
   }
 
   async closeAll(): Promise<void> {
@@ -412,6 +454,7 @@ export class WsHub {
     }
     this.matchSubscribers.clear();
     this.userConnections.clear();
+    this.ipConnections.clear();
   }
 
   getMetrics(): WsHubMetrics {

@@ -1,28 +1,36 @@
 # Bugs & Defects Report — Krikbuzz Live
 
-**Last Updated:** 2026-12-27 (IST) — *Final Pre-Deployment Review*
+**Last Updated:** 2026-12-27 (IST) — *Final Production Hardening & Audit*
 
 ---
 
-## Fixed Defects (Verified in Local Code & Automated Tests)
+## Newly Identified & Fixed in Phase 2–3 Hardening (Verified Locally — Pending Push & Deploy)
 
-1. **[FIXED LOCALLY] Cross-Origin Cookies (`SameSite=Lax`) Broken Across Vercel ↔ Render:** Updated [`auth.controller.ts`](file:///Users/priyanshu/Developer/Krikbuzz/backend/src/controllers/auth.controller.ts), [`app.ts`](file:///Users/priyanshu/Developer/Krikbuzz/backend/src/app.ts), [`apiClient.ts`](file:///Users/priyanshu/Developer/Krikbuzz/frontend/src/services/apiClient.ts) for `SameSite=None; Secure` + `assertCookieCsrfSafe` origin/`X-Requested-With` CSRF protection. Verified in [`auth.unit.test.ts`](file:///Users/priyanshu/Developer/Krikbuzz/backend/tests/auth.unit.test.ts) (`8/8`). *(Browser verification after deploy pending.)*
-2. **[FIXED LOCALLY] `GET /api/matches/:id/balls` Omitted `inningsNumber`:** Added `inningsNumber` resolution in [`match.service.ts`](file:///Users/priyanshu/Developer/Krikbuzz/backend/src/services/match.service.ts) + defensive `inningsId` mapping in [`MatchCentrePage.tsx`](file:///Users/priyanshu/Developer/Krikbuzz/frontend/src/pages/MatchCentrePage.tsx). Verified in [`match.integration.test.ts`](file:///Users/priyanshu/Developer/Krikbuzz/backend/tests/match.integration.test.ts) (`5/5`) and isolated HTTP.
-3. **[FIXED LOCALLY] Simulator Exceeded 20 Overs (`20.1`) & Title Format Mismatch on `demo`:** Added `SELECT ... FOR UPDATE` match row locking in [`matchSimulator.ts`](file:///Users/priyanshu/Developer/Krikbuzz/backend/src/simulator/matchSimulator.ts) and restricted `demo` format rotation to `20` overs in [`simulatorManager.ts`](file:///Users/priyanshu/Developer/Krikbuzz/backend/src/simulator/simulatorManager.ts) & [`dailyFixtures.ts`](file:///Users/priyanshu/Developer/Krikbuzz/backend/src/simulator/dailyFixtures.ts).
-4. **[FIXED LOCALLY] Gemini Free-Tier RPM Contention Between AI Commentary & Fan Chat:** Updated [`aiProvider.ts`](file:///Users/priyanshu/Developer/Krikbuzz/backend/src/ai/aiProvider.ts), [`aiCommentary.service.ts`](file:///Users/priyanshu/Developer/Krikbuzz/backend/src/ai/aiCommentary.service.ts), [`aiQueue.service.ts`](file:///Users/priyanshu/Developer/Krikbuzz/backend/src/ai/aiQueue.service.ts), and [`chatModeration.service.ts`](file:///Users/priyanshu/Developer/Krikbuzz/backend/src/ai/chatModeration.service.ts):
-   - Skips `sim-*` and `other-match` simulator fixtures from background AI queue.
-   - Paces routine commentary LLM calls (`10s` interval on `defaultAIProvider`), activates shared `15s` cooldown on HTTP `429`, and falls back to grounded deterministic ball commentary (`formatDeterministicBallCommentary`) instead of retrying into a `429` storm.
-   - Preserves **strictly fail-closed** Fan Chat moderation (`422` unsafe, `503` if unavailable) while performing one `450ms` retry on transient HTTP `429`. Verified in [`ai.unit.test.ts`](file:///Users/priyanshu/Developer/Krikbuzz/backend/tests/ai.unit.test.ts) (`9/9`) and [`chat.unit.test.ts`](file:///Users/priyanshu/Developer/Krikbuzz/backend/tests/chat.unit.test.ts) (`7/7`).
-5. **[INVESTIGATED & HANDLED] AI Innings Summary HTTP `422` During In-Progress 1st Innings:** Confirmed [`aiInningsSummary.service.ts`](file:///Users/priyanshu/Developer/Krikbuzz/backend/src/ai/aiInningsSummary.service.ts) intentionally rejects `innings.status !== 'COMPLETED'` with `422` (tested in `ai.unit` & `ai.integration`) to prevent fabricating mid-innings highlights. Updated [`MatchCentrePage.tsx`](file:///Users/priyanshu/Developer/Krikbuzz/frontend/src/pages/MatchCentrePage.tsx) (`Stats` tab) to render a clear `"Pending Innings End"` state without firing `422` calls or inventing highlights.
-6. **[FIXED LOCALLY] Anonymous `/api/auth/refresh` Spam (`401 → 429`):** Added `sessionStorage` hint in [`authApi.ts`](file:///Users/priyanshu/Developer/Krikbuzz/frontend/src/services/authApi.ts) & [`App.tsx`](file:///Users/priyanshu/Developer/Krikbuzz/frontend/src/App.tsx) (`9/9` frontend tests).
-7. **[FIXED LOCALLY — CHROME UNVERIFIED] Mobile Overflow, Sticky Tabs, Hero Links, Card Dates, `PlayerComparisonCard` & `/venues` Stub:** Fixed Overview `min-w-0` grid ([MatchCentrePage.tsx](file:///Users/priyanshu/Developer/Krikbuzz/frontend/src/pages/MatchCentrePage.tsx)), `overflow-x: clip` ([index.css](file:///Users/priyanshu/Developer/Krikbuzz/frontend/src/styles/index.css)), Home card date formatting & Hero links ([HomePage.tsx](file:///Users/priyanshu/Developer/Krikbuzz/frontend/src/pages/HomePage.tsx)), multi-line wrapping on `PlayerComparisonCard` ([PlayerComparisonCard.tsx](file:///Users/priyanshu/Developer/Krikbuzz/frontend/src/components/match/PlayerComparisonCard.tsx)), and replaced the `/venues` stub with a grounded Cricket Grounds directory ([RouteShells.tsx](file:///Users/priyanshu/Developer/Krikbuzz/frontend/src/pages/RouteShells.tsx)).
-8. **[FIXED LOCALLY] Isolated Local PostgreSQL Integration Suite Setup:** Fixed `TEST_DATABASE_URL` selection in [`prisma.ts`](file:///Users/priyanshu/Developer/Krikbuzz/backend/src/database/prisma.ts) & non-parallel Vitest execution ([vitest.config.ts](file:///Users/priyanshu/Developer/Krikbuzz/backend/vitest.config.ts)); all 7 integration suites pass locally.
+1. **[FIXED LOCALLY] Ask AI `"Invalid or expired authentication token."` & Infinite `"Reconnecting..."` on 15m JWT Expiry:**
+   - **Root Cause:** `apiFetch` in [`frontend/src/services/apiClient.ts`](file:///Users/priyanshu/Developer/Krikbuzz/frontend/src/services/apiClient.ts) did not auto-refresh expired 15-minute access tokens on `401`, causing Ask AI queries and `useMatchWebSocket`'s `requestWsTicket()` to fail repeatedly.
+   - **Fix:** Added single-flight `refreshAccessTokenSingleFlight()` on `401` (when an active session or `sessionStorage` hint exists) with one retry, transitioning cleanly to unauthenticated if refresh fails.
+   - **Verification:** Added frontend Vitest case (`10/10` passed).
+
+2. **[FIXED LOCALLY] Production WebSocket Replay Defaulted Innings 2 Balls to `inningsNumber = 1`:**
+   - **Root Cause:** `wsHub.ts` checked `if (inningsNumberById.size === 0 && db)`, which was `false` in production because `server.ts` omits `options.client`.
+   - **Fix:** Uses `inningsRepository.findByMatchId(conn.matchId, db)` (auto-resolving `getPrismaClient()` safely) in [`backend/src/ws/wsHub.ts`](file:///Users/priyanshu/Developer/Krikbuzz/backend/src/ws/wsHub.ts).
+   - **Verification:** Verified in [`backend/tests/ws.unit.test.ts`](file:///Users/priyanshu/Developer/Krikbuzz/backend/tests/ws.unit.test.ts) (`inningsNumber: 2` asserted on replayed ball `seq=121`).
+
+3. **[FIXED LOCALLY] Missing WebSocket `Origin` Validation, Per-IP Limit, Jittered Backoff, Offline State & Gap Recovery:**
+   - **Fixes:** Added `Origin` allowlist check in [`wsAuth.ts`](file:///Users/priyanshu/Developer/Krikbuzz/backend/src/ws/wsAuth.ts), `WS_MAX_CONNECTIONS_PER_IP` + safe JSON `ping/pong`/malformed frame handling in [`wsHub.ts`](file:///Users/priyanshu/Developer/Krikbuzz/backend/src/ws/wsHub.ts), and exponential backoff with jitter + `offline`/`online` state + sequence-gap catch-up (`onGapDetected`) in [`useMatchWebSocket.ts`](file:///Users/priyanshu/Developer/Krikbuzz/frontend/src/hooks/useMatchWebSocket.ts) & [`MatchCentrePage.tsx`](file:///Users/priyanshu/Developer/Krikbuzz/frontend/src/pages/MatchCentrePage.tsx).
+
+4. **[FIXED LOCALLY] Missing `REDIS_ENABLED` Feature Flag & Explicit Redis Health States (`connected`/`disabled`/`unavailable`):**
+   - **Fixes:** Added `REDIS_ENABLED` + `isRedisEnabled()` in [`env.ts`](file:///Users/priyanshu/Developer/Krikbuzz/backend/src/config/env.ts), startup timeout & `'unavailable'` handling in [`redisPubSub.ts`](file:///Users/priyanshu/Developer/Krikbuzz/backend/src/ws/redisPubSub.ts) & [`wsServer.ts`](file:///Users/priyanshu/Developer/Krikbuzz/backend/src/ws/wsServer.ts), and non-crashing readiness reporting (`ready` / `degraded` / `not_ready`, `checks.redis: connected | disabled | unavailable`) in [`health.controller.ts`](file:///Users/priyanshu/Developer/Krikbuzz/backend/src/controllers/health.controller.ts).
+   - **Test Fixes:** Fixed missing `await Promise.all([r1.ping(), r2.ping()])` in [`chat.integration.test.ts`](file:///Users/priyanshu/Developer/Krikbuzz/backend/tests/chat.integration.test.ts) and mocked `inningsRepository.findByMatchId` in [`ws.unit.test.ts`](file:///Users/priyanshu/Developer/Krikbuzz/backend/tests/ws.unit.test.ts).
 
 ---
 
-## Remaining Open Issues & Constraints
+## Previously Fixed Defects (Deployed in `c66127b` & Verified)
+- Production `demo` match rotated cleanly (`20.0` ov, `120` legal balls, no `20.1` overrun); `GET /api/matches/demo/balls?since=0` includes `inningsNumber` live; cross-origin `SameSite=None; Secure` + CSRF checks active; Gemini RPM quota isolation + fail-closed chat moderation `429` retry; `/venues` directory; `PlayerComparisonCard` `360px` wrap fix.
 
-1. **[OPEN — NOT YET DEPLOYED]** Changes sit locally uncommitted/unpushed; live URLs (`vercel.app` & `onrender.com`) still serve commit `9d360fd`. Existing production Supabase `demo` innings 1 retains historical `20.1` pre-fix state unless reset/rotated on new fixture.
-2. **[OPEN — BROWSER QA NOT RUN / BLOCKED]** Post-fix `360px`–`1440px` Chrome verification (including `PlayerComparisonCard`, `/venues`, sticky tabs, Overview overflow, and cross-origin login persistence) must be verified manually once deployed.
-3. **[DESIGN CONSTRAINT — NO REDIS]** `G1` Redis Pub/Sub is intentionally excluded for Render Free compatibility (`2` Redis integration files / `4` tests `SKIPPED`). Keep `WEB_CONCURRENCY=1`.
-4. **[CONFIG CONSTRAINT — PER-USER WS & IP AUTH LIMITS]** `WS_MAX_CONNECTIONS_PER_USER=10` and `AUTH_RATE_LIMIT_MAX=20`/15m per IP remain enabled as DoS/brute-force safeguards (50-client tests require distinct accounts or higher env limits).
+---
+
+## Remaining Open Items
+1. **[OPEN — LOCAL HARDENING NOT YET PUSHED]** Phase 2–9 edits (`apiClient`, `wsAuth`, `wsHub`, `wsServer`, `redisPubSub`, `health.controller`, `useMatchWebSocket`, `README`, `ARCHITECTURE`) await user approval to push & deploy.
+2. **[OPEN — CHROME AUDIT NOT RUN / BLOCKED]** Live browser verification at `360px`–`1440px` must still be completed manually or once Chrome debugging is enabled.
+3. **[INFRASTRUCTURE CONSTRAINT]** Render Free production runs single-instance without Redis (`REDIS_ENABLED=false`, `"redis": "disabled"`).

@@ -93,6 +93,7 @@ describeIfRedis('Redis-Backed Chat Rate Limiter Across Instances', () => {
   it('enforces shared 5/10s user limit across two backend instances', async () => {
     const r1 = new Redis(testRedisUrl!);
     const r2 = new Redis(testRedisUrl!);
+    await Promise.all([r1.ping(), r2.ping()]);
     const limiter1 = new UserSlidingWindowLimiter();
     const limiter2 = new UserSlidingWindowLimiter();
     limiter1.setRedisClient(r1);
