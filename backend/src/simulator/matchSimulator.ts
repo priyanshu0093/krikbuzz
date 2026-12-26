@@ -3,6 +3,7 @@ import { getPrismaClient } from '../database/prisma.js';
 import { withTransaction, type PrismaTransactionClient } from '../database/transaction.js';
 import { enqueueOutboxEvent } from '../events/outbox.service.js';
 import { redisCache } from '../redis/redisCache.js';
+import { matchService } from '../services/match.service.js';
 import {
   ballRepository,
   inningsRepository,
@@ -287,6 +288,7 @@ export async function simulateSingleDelivery(
     undefined,
     db,
   ).then(async (result) => {
+    matchService.invalidateMatchCaches(matchId);
     await redisCache.invalidateMatch(matchId);
     return result;
   });

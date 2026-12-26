@@ -21,6 +21,7 @@ import {
   fetchMatchBalls,
   fetchMatches,
   fetchMatchScoreboard,
+  readCachedMatches,
   type BackendBallDto,
   type BackendChatMessageDto,
   type BackendInningsScoreboardDto,
@@ -287,21 +288,29 @@ export function MatchCentrePage() {
     queryKey: ['match', matchId, 'scoreboard'],
     queryFn: () => fetchMatchScoreboard(matchId),
     retry: 1,
-    refetchInterval: isWsConnected ? false : 3000,
+    staleTime: 1_500,
+    refetchInterval: isWsConnected ? false : 3_000,
+    refetchIntervalInBackground: false,
   });
 
   const matchesQuery = useQuery({
     queryKey: ['matches', 'lookup'],
     queryFn: () => fetchMatches({ limit: 20 }),
+    initialData: readCachedMatches('all'),
+    initialDataUpdatedAt: 0,
     retry: 1,
+    staleTime: 5_000,
     refetchInterval: 15_000,
+    refetchIntervalInBackground: false,
   });
 
   const ballsQuery = useQuery({
     queryKey: ['match', matchId, 'balls'],
     queryFn: () => fetchMatchBalls(matchId, 0),
     retry: 1,
-    refetchInterval: isWsConnected ? false : 3000,
+    staleTime: 1_500,
+    refetchInterval: isWsConnected ? false : 3_000,
+    refetchIntervalInBackground: false,
   });
 
   // Merge persisted balls + live WS balls deduplicated by seq

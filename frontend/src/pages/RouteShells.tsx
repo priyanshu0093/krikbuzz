@@ -13,7 +13,12 @@ import { SearchInput } from '@/components/ui/SearchInput';
 import { SectionHeader } from '@/components/ui/SectionHeader';
 import { EmptyState, ErrorState } from '@/components/ui/States';
 import { DEMO_FEATURED_PLAYERS } from '@/data/demoShowcase';
-import { fetchMatches, fetchMatchLeaderboard, type BackendMatchDto } from '@/services/matchApi';
+import {
+  fetchMatches,
+  fetchMatchLeaderboard,
+  readCachedMatches,
+  type BackendMatchDto,
+} from '@/services/matchApi';
 import { useAuthStore } from '@/store/authStore';
 import type { MatchCardData } from '@/types/cricket';
 
@@ -78,6 +83,7 @@ function MatchListView({
   const [searchParams] = useSearchParams();
   const [teamFilter, setTeamFilter] = useState(searchParams.get('team') ?? '');
 
+  const cachedList = !teamFilter.trim() ? readCachedMatches(status) : undefined;
   const query = useQuery({
     queryKey: ['matches', status, teamFilter.trim()],
     queryFn: () =>
@@ -86,9 +92,11 @@ function MatchListView({
         ...(teamFilter.trim() ? { team: teamFilter.trim() } : {}),
         limit: 20,
       }),
+    ...(cachedList ? { initialData: cachedList, initialDataUpdatedAt: 0 } : {}),
     retry: false,
     staleTime: 3_000,
-    refetchInterval: status === 'LIVE' ? 3_000 : false,
+    refetchInterval: status === 'LIVE' ? 4_000 : false,
+    refetchIntervalInBackground: false,
   });
 
   return (

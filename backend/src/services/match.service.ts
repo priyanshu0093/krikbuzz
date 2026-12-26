@@ -50,6 +50,24 @@ export interface CreateInningsInput {
 }
 
 export class MatchService {
+  private readonly matchesListCache = new Map<
+    string,
+    { expiresAt: number; value: { matches: Match[]; total: number; page: number; limit: number } }
+  >();
+  private readonly scoreboardMemCache = new Map<
+    string,
+    { expiresAt: number; value: MatchScoreboard }
+  >();
+
+  invalidateMatchCaches(matchId?: string): void {
+    this.matchesListCache.clear();
+    if (matchId) {
+      this.scoreboardMemCache.delete(matchId);
+    } else {
+      this.scoreboardMemCache.clear();
+    }
+  }
+
   private getDb(client?: PrismaClient): PrismaClient {
     return client ?? getPrismaClient();
   }
@@ -58,16 +76,46 @@ export class MatchService {
     filter: ListMatchesFilter = {},
     client?: PrismaClient,
   ): Promise<{ matches: Match[]; total: number; page: number; limit: number }> {
-    const db = this.getDb(client);
     const page = filter.page ?? 1;
     const limit = filter.limit ?? 20;
+    const cacheKey = !client
+      ? JSON.stringify({
+          status: filter.status ?? null,
+          team: filter.team ?? null,
+          page,
+          limit,
+          sortBy: filter.sortBy ?? 'startTime',
+          sortOrder: filter.sortOrder ?? 'desc',
+        })
+      : null;
+
+    if (cacheKey) {
+      const hit = this.matchesListCache.get(cacheKey);
+      if (hit && hit.expiresAt > Date.now()) {
+        return hit.value;
+      }
+    }
+
+    const db = this.getDb(client);
     const result = await matchRepository.findMany({ ...filter, page, limit }, db);
-    return {
+    const response = {
       matches: result.matches,
       total: result.total,
       page,
       limit,
     };
+
+    if (cacheKey) {
+      if (this.matchesListCache.size > 50) {
+        this.matchesListCache.clear();
+      }
+      this.matchesListCache.set(cacheKey, {
+        expiresAt: Date.now() + 2000,
+        value: response,
+      });
+    }
+
+    return response;
   }
 
   async getMatchById(matchId: string, client?: PrismaClient) {
@@ -81,19 +129,26 @@ export class MatchService {
 
   async getMatchScoreboard(matchId: string, client?: PrismaClient): Promise<MatchScoreboard> {
     if (!client) {
+      const memHit = this.scoreboardMemCache.get(matchId);
+      if (memHit && memHit.expiresAt > Date.now()) {
+        return memHit.value;
+      }
       const cached = await redisCache.get<MatchScoreboard>(CACHE_KEYS.matchScoreboard(matchId));
       if (cached) {
+        this.scoreboardMemCache.set(matchId, { expiresAt: Date.now() + 2500, value: cached });
         return cached;
       }
     }
 
     const db = this.getDb(client);
-    const match = await matchRepository.findByIdWithInnings(matchId, db);
+    const [match, allBalls] = await Promise.all([
+      matchRepository.findByIdWithInnings(matchId, db),
+      ballRepository.findAllByMatch(matchId, db),
+    ]);
     if (!match) {
       throw new NotFoundError(`Match not found: ${matchId}`);
     }
 
-    const allBalls = await ballRepository.findAllByMatch(matchId, db);
     const ballsByInningsId = new Map<string, Ball[]>();
     for (const ball of allBalls) {
       const list = ballsByInningsId.get(ball.inningsId) ?? [];
@@ -103,6 +158,7 @@ export class MatchService {
 
     const scoreboard = computeMatchScoreboard(match, match.innings, ballsByInningsId);
     if (!client) {
+      this.scoreboardMemCache.set(matchId, { expiresAt: Date.now() + 2500, value: scoreboard });
       await redisCache.set(CACHE_KEYS.matchScoreboard(matchId), scoreboard, 5);
     }
     return scoreboard;
@@ -115,12 +171,13 @@ export class MatchService {
     client?: PrismaClient,
   ): Promise<{ balls: Ball[]; hasMore: boolean; nextSeq: number }> {
     const db = this.getDb(client);
-    const match = await matchRepository.findById(matchId, db);
-    if (!match) {
-      throw new NotFoundError(`Match not found: ${matchId}`);
-    }
-
     const rows = await ballRepository.findByMatchSinceSeq(matchId, sinceSeq, limit + 1, db);
+    if (rows.length === 0) {
+      const match = await matchRepository.findById(matchId, db);
+      if (!match) {
+        throw new NotFoundError(`Match not found: ${matchId}`);
+      }
+    }
     const hasMore = rows.length > limit;
     const balls = hasMore ? rows.slice(0, limit) : rows;
     const lastBall = balls.at(-1);
@@ -187,7 +244,10 @@ export class MatchService {
       },
       undefined,
       db,
-    );
+    ).then((created) => {
+      if (!client) this.invalidateMatchCaches();
+      return created;
+    });
   }
 
   async updateMatchConfig(
@@ -220,7 +280,9 @@ export class MatchService {
       ...(input.currentInnings !== undefined ? { currentInnings: input.currentInnings } : {}),
     };
 
-    return matchRepository.update(matchId, updateData, db);
+    const updated = await matchRepository.update(matchId, updateData, db);
+    if (!client) this.invalidateMatchCaches(matchId);
+    return updated;
   }
 
   async startMatch(matchId: string, client?: PrismaClient): Promise<Match> {
@@ -251,7 +313,10 @@ export class MatchService {
       },
       undefined,
       db,
-    );
+    ).then((updated) => {
+      if (!client) this.invalidateMatchCaches(matchId);
+      return updated;
+    });
   }
 
   async completeMatch(matchId: string, client?: PrismaClient): Promise<Match> {
@@ -278,7 +343,10 @@ export class MatchService {
       },
       undefined,
       db,
-    );
+    ).then((updated) => {
+      if (!client) this.invalidateMatchCaches(matchId);
+      return updated;
+    });
   }
 
   async createInnings(matchId: string, input: CreateInningsInput, client?: PrismaClient) {

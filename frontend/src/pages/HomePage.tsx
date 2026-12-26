@@ -6,7 +6,12 @@ import { MatchCard } from '@/components/cricket/MatchCard';
 import { LoadingSkeleton } from '@/components/ui/LoadingSkeleton';
 import { ResponsiveContainer } from '@/components/ui/ResponsiveContainer';
 import { DEMO_FEATURED_MATCH, DEMO_UPCOMING_MATCHES } from '@/data/demoShowcase';
-import { fetchMatches, fetchMatchScoreboard, type BackendMatchDto } from '@/services/matchApi';
+import {
+  fetchMatches,
+  fetchMatchScoreboard,
+  readCachedMatches,
+  type BackendMatchDto,
+} from '@/services/matchApi';
 import type { MatchCardData } from '@/types/cricket';
 
 function toShortName(name: string): string {
@@ -75,12 +80,16 @@ function mapMatchDto(m: BackendMatchDto): MatchCardData {
 }
 
 export function HomePage() {
+  const initialMatches = readCachedMatches('all');
   const matchesQuery = useQuery({
     queryKey: ['matches', 'home'],
     queryFn: () => fetchMatches({ limit: 12 }),
+    initialData: initialMatches,
+    initialDataUpdatedAt: 0,
     retry: 1,
     staleTime: 3_000,
-    refetchInterval: 3_000,
+    refetchInterval: 4_000,
+    refetchIntervalInBackground: false,
   });
 
   const allMatches = (matchesQuery.data?.matches ?? []).map(mapMatchDto);
@@ -115,10 +124,11 @@ export function HomePage() {
   const activeScoreboardQuery = useQuery({
     queryKey: ['match', activeFeaturedMatch.id, 'home-highlight'],
     queryFn: () => fetchMatchScoreboard(activeFeaturedMatch.id),
-    enabled: Boolean(activeFeaturedMatch.id && matchesQuery.isSuccess),
+    enabled: Boolean(activeFeaturedMatch.id),
     retry: false,
     staleTime: 3_000,
-    refetchInterval: 3_000,
+    refetchInterval: 4_000,
+    refetchIntervalInBackground: false,
   });
 
   const activeScoreboard = activeScoreboardQuery.data?.scoreboard;
@@ -250,7 +260,7 @@ export function HomePage() {
             alt={`${activeFeaturedMatch.teamA.name} vs ${activeFeaturedMatch.teamB.name} stadium`}
             loading="eager"
             decoding="async"
-            className="absolute inset-0 h-full w-full object-cover object-center blur-[2px] scale-[1.03] contrast-[1.05] saturate-[1.08] transition-opacity duration-300"
+            className="absolute inset-0 h-full w-full object-cover object-center contrast-[1.04] saturate-[1.06]"
           />
           <div className="absolute inset-0 bg-[#05070D]/45 bg-gradient-to-t from-[#05070D]/90 via-[#05070D]/45 to-[#05070D]/35 sm:bg-gradient-to-r sm:from-[#05070D]/85 sm:via-[#05070D]/50 sm:to-[#05070D]/25" />
 

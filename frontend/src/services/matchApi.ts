@@ -193,6 +193,27 @@ export async function fetchHealth(): Promise<{ status: string }> {
   return apiFetch<{ status: string }>('/api/health');
 }
 
+const IS_TEST_ENV = import.meta.env.MODE === 'test';
+
+export function readCachedMatches(keySuffix = 'all'): BackendMatchesResponse | undefined {
+  if (IS_TEST_ENV || typeof window === 'undefined') return undefined;
+  try {
+    const raw = window.localStorage.getItem(`krikbuzz_cache_matches_${keySuffix}`);
+    return raw ? (JSON.parse(raw) as BackendMatchesResponse) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeCachedMatches(keySuffix: string, data: BackendMatchesResponse): void {
+  if (IS_TEST_ENV || typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(`krikbuzz_cache_matches_${keySuffix}`, JSON.stringify(data));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export async function fetchMatches(
   params: FetchMatchesParams = {},
 ): Promise<BackendMatchesResponse> {
@@ -203,13 +224,30 @@ export async function fetchMatches(
   if (params.limit) search.set('limit', String(params.limit));
 
   const qs = search.toString();
-  return apiFetch<BackendMatchesResponse>(`/api/matches${qs ? `?${qs}` : ''}`);
+  const data = await apiFetch<BackendMatchesResponse>(`/api/matches${qs ? `?${qs}` : ''}`);
+  if (!params.team && (!params.page || params.page === 1)) {
+    writeCachedMatches(params.status ?? 'all', data);
+  }
+  return data;
 }
 
 export async function fetchMatchScoreboard(
   matchId: string,
 ): Promise<{ scoreboard: BackendScoreboardDto }> {
-  return apiFetch<{ scoreboard: BackendScoreboardDto }>(`/api/matches/${matchId}/scoreboard`);
+  const data = await apiFetch<{ scoreboard: BackendScoreboardDto }>(
+    `/api/matches/${matchId}/scoreboard`,
+  );
+  if (!IS_TEST_ENV && typeof window !== 'undefined' && data.scoreboard) {
+    try {
+      window.localStorage.setItem(
+        `krikbuzz_offline_scoreboard_${matchId}`,
+        JSON.stringify(data.scoreboard),
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+  return data;
 }
 
 export async function fetchMatchLeaderboard(
