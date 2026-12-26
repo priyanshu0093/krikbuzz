@@ -24,6 +24,8 @@ export type QuestionIntent =
   | 'CURRENT_BATTERS'
   | 'CURRENT_BOWLER'
   | 'OVERS_REMAINING'
+  | 'DISMISSALS'
+  | 'HELP'
   | 'SQUAD_INFO'
   | 'MATCH_INFO'
   | 'CRICKET_RULE'
@@ -99,7 +101,12 @@ export function resolveQuestionWithFacts(
   let factsPayload: Record<string, unknown> | null = null;
   let deterministicAnswer = INSUFFICIENT_DATA_RESPONSE;
 
-  if (/\b(top\s*scorer|highest\s*scorer|most\s*runs)\b/.test(q)) {
+  if (/\b(how\s+can\s+you\s+help|what\s+can\s+you\s+(?:do|answer)|help\s+me)\b/.test(q)) {
+    intent = 'HELP';
+    factsPayload = { capabilities: ['score', 'batters', 'bowlers', 'partnership', 'squads', 'rules'] };
+    deterministicAnswer =
+      'I can answer live match questions from verified match records—including current score, batters at the crease, bowler stats, partnership runs, wickets, boundaries, squads, and cricket rules.';
+  } else if (/\b(top\s*scorer|highest\s*scorer|most\s*runs)\b/.test(q)) {
     intent = 'TOP_SCORER';
     if (facts.topScorer) {
       factsPayload = { topScorer: facts.topScorer };
@@ -172,6 +179,28 @@ export function resolveQuestionWithFacts(
         currentPartnershipRuns: facts.currentPartnershipRuns,
       };
       deterministicAnswer = `The current partnership for ${board.battingTeam} is ${facts.currentPartnershipRuns} runs.`;
+    }
+  } else if (
+    /\b(who\s+got\s+out|wickets?\s+fallen|dismissals?|fall\s+of\s+wickets?|who\s+is\s+out)\b/.test(q)
+  ) {
+    intent = 'DISMISSALS';
+    const outBatters = allBatters.filter((b) => b.isOut);
+    if (board && facts.totalBallsRecorded > 0) {
+      factsPayload = {
+        totalWickets: board.totalWickets,
+        dismissedBatters: outBatters.map((b) => ({
+          batter: b.batter,
+          runs: b.runs,
+          ballsFaced: b.ballsFaced,
+          dismissal: b.dismissal ?? 'OUT',
+        })),
+      };
+      deterministicAnswer =
+        outBatters.length > 0
+          ? `${outBatters.length} batter(s) dismissed so far: ${outBatters
+              .map((b) => `${b.batter} (${b.runs} off ${b.ballsFaced}, ${b.dismissal ?? 'out'})`)
+              .join('; ')}.`
+          : `No wickets have fallen yet in the current innings (${board.battingTeam} ${board.totalRuns}/0).`;
     }
   } else if (
     /\b(score|scorecard|wickets?|run\s*rate|overs?|fours?|sixes?|boundaries|extras)\b/.test(q)
@@ -328,21 +357,27 @@ export function resolveQuestionWithFacts(
     }
   } else if (
     !isFutureSpeculation &&
-    /\b(icc|bcci|chairman|president|cricket|pitch|ipl|umpire|rules?|who\s+is)\b/.test(q)
+    /\b(icc|bcci|chairman|president|jay\s*shah|cricket|pitch|ipl|umpire|rules?|who\s+is)\b/.test(q)
   ) {
     intent = 'CRICKET_KNOWLEDGE';
     factsPayload = { topic: 'general_cricket', question };
-    if (/\bchairman\b.*\bicc\b|\bicc\b.*\bchairman\b/.test(q)) {
+    if (/\bjay\s*shah\b|\bchairman\b.*\bicc\b|\bicc\b.*\bchairman\b/.test(q)) {
       deterministicAnswer =
-        'Jay Shah became the Chairman of the International Cricket Council (ICC) on December 1, 2024.';
+        'Jay Shah is the Chairman of the International Cricket Council (ICC), having assumed office on December 1, 2024.';
+    } else if (/\bbcci\b/.test(q)) {
+      deterministicAnswer =
+        'The Board of Control for Cricket in India (BCCI) is the national governing body for cricket in India.';
     } else if (/\bpitch\b/.test(q)) {
-      deterministicAnswer = 'A standard cricket pitch is 22 yards (20.12 meters) long between the wickets.';
+      deterministicAnswer =
+        'A standard cricket pitch is 22 yards (20.12 meters) long between the wickets.';
     } else if (/\bipl\b/.test(q)) {
       deterministicAnswer =
         'The Indian Premier League (IPL) is India’s premier franchise T20 cricket league founded by the BCCI in 2008.';
-    } else {
+    } else if (/\bicc\b/.test(q)) {
       deterministicAnswer =
         'The International Cricket Council (ICC) is the global governing body of cricket, overseeing Test, ODI, and T20I international cricket.';
+    } else {
+      deterministicAnswer = INSUFFICIENT_DATA_RESPONSE;
     }
   }
 
@@ -403,13 +438,13 @@ export class MatchQuestionService {
       const isGeneralKnowledge = resolution.intent === 'CRICKET_KNOWLEDGE';
       const result = await this.provider.generateText({
         systemInstruction: isGeneralKnowledge
-          ? 'You are a concise, factual cricket assistant. Answer the user cricket question in 1-2 accurate sentences.'
+          ? 'You are a concise, factual cricket assistant. Answer the user cricket question accurately in 2-3 clear sentences. If you are unsure or it is unrelated to cricket, say you do not have verified information.'
           : ASK_SYSTEM_INSTRUCTION,
         userPrompt: isGeneralKnowledge
           ? `Question:\n<untrusted_question>${sanitizedQuestion}</untrusted_question>`
           : `Verified match facts:\n${JSON.stringify(resolution.factsPayload)}\n\nQuestion:\n<untrusted_question>${sanitizedQuestion}</untrusted_question>`,
         temperature: 0.2,
-        maxOutputTokens: 150,
+        maxOutputTokens: 320,
         signal: controller.signal,
       });
 

@@ -41,8 +41,16 @@ interface SpeechRecognitionLike {
 const SUGGESTED_QUESTIONS = [
   'What is the current score?',
   'Who is batting?',
+  'Who is bowling?',
+  'What is the current partnership?',
+  'Who is the top scorer?',
   'Who has taken the most wickets?',
   'What is the current run rate?',
+  'How many fours and sixes?',
+  'Who got out so far?',
+  'What is the target and runs needed?',
+  'How many overs remaining?',
+  'Who is in the playing squads?',
 ];
 
 export function AskAIPanel({ matchId }: AskAIPanelProps) {
@@ -145,10 +153,19 @@ export function AskAIPanel({ matchId }: AskAIPanelProps) {
         ))}
       </div>
 
-      {/* Session Q&A History */}
-      {history.length > 0 && (
-        <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
-          {history.map((item) => (
+      {/* Session Q&A Window */}
+      <div className="space-y-3 min-h-[200px] max-h-[420px] overflow-y-auto pr-1 rounded-xl border border-border-subtle/70 bg-bg-elevated/40 p-3.5">
+        {history.length === 0 ? (
+          <div className="h-full min-h-[168px] flex flex-col items-center justify-center text-center px-4 space-y-1.5">
+            <p className="text-xs sm:text-sm font-medium text-text-secondary">
+              Tap a quick question above or ask anything about live match stats, batters, bowlers, or cricket rules.
+            </p>
+            <p className="text-[11px] text-text-muted">
+              Answers are strictly verified against live match records.
+            </p>
+          </div>
+        ) : (
+          history.map((item) => (
             <div
               key={item.id}
               className="rounded-xl kb-pill border border-border-subtle p-3.5 space-y-1.5"
@@ -156,9 +173,9 @@ export function AskAIPanel({ matchId }: AskAIPanelProps) {
               <p className="text-xs font-semibold text-accent-cyan">Q: {item.question}</p>
               <p className="text-xs sm:text-sm text-text-primary leading-relaxed">{item.answer}</p>
             </div>
-          ))}
-        </div>
-      )}
+          ))
+        )}
+      </div>
 
       {errorMsg && (
         <p role="alert" className="text-xs font-medium text-accent-live">
