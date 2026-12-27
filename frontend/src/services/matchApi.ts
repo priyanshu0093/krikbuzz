@@ -232,6 +232,32 @@ export async function fetchMatches(
   return data;
 }
 
+export function readCachedScoreboard(
+  matchId: string,
+): { scoreboard: BackendScoreboardDto } | undefined {
+  if (IS_TEST_ENV || typeof window === 'undefined' || !matchId) return undefined;
+  try {
+    const raw = window.localStorage.getItem(`krikbuzz_offline_scoreboard_${matchId}`);
+    if (!raw) return undefined;
+    const scoreboard = JSON.parse(raw) as BackendScoreboardDto;
+    return scoreboard && scoreboard.matchId ? { scoreboard } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function readCachedBalls(matchId: string): { balls: BackendBallDto[] } | undefined {
+  if (IS_TEST_ENV || typeof window === 'undefined' || !matchId) return undefined;
+  try {
+    const raw = window.localStorage.getItem(`krikbuzz_offline_balls_${matchId}`);
+    if (!raw) return undefined;
+    const balls = JSON.parse(raw) as BackendBallDto[];
+    return Array.isArray(balls) ? { balls } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function fetchMatchScoreboard(
   matchId: string,
 ): Promise<{ scoreboard: BackendScoreboardDto }> {
@@ -265,9 +291,20 @@ export async function fetchMatchBalls(
   matchId: string,
   since = 0,
 ): Promise<{ balls: BackendBallDto[] }> {
-  return apiFetch<{ balls: BackendBallDto[] }>(
+  const data = await apiFetch<{ balls: BackendBallDto[] }>(
     `/api/matches/${matchId}/balls?since=${since}`,
   );
+  if (!IS_TEST_ENV && typeof window !== 'undefined' && since === 0 && Array.isArray(data.balls)) {
+    try {
+      window.localStorage.setItem(
+        `krikbuzz_offline_balls_${matchId}`,
+        JSON.stringify(data.balls.slice(-200)),
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+  return data;
 }
 
 export async function fetchMyPredictions(

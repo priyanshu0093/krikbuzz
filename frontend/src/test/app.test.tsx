@@ -16,6 +16,7 @@ import { PlayerProfilePage } from '@/pages/PlayerProfilePage';
 import { LiveMatchesPage, RankingsPage } from '@/pages/RouteShells';
 import SignupPage from '@/pages/SignupPage';
 import { useAuthStore } from '@/store/authStore';
+import { useUiStore } from '@/store/uiStore';
 
 function renderWithProviders(ui: React.ReactElement, initialEntries: string[] = ['/']) {
   const queryClient = new QueryClient({
@@ -612,5 +613,26 @@ describe('Krikbuzz Live Frontend Tests', () => {
     expect(await screen.findByText('India are 140/2 after 15.0 overs.')).toBeInTheDocument();
     expect(useAuthStore.getState().accessToken).toBe('fresh-jwt-token');
     expect(fetchSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it('auto-dismisses welcome toast notifications after timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      useUiStore.setState({ toasts: [] });
+      act(() => {
+        useUiStore.getState().addToast({
+          title: 'Welcome back, Priyanshu',
+          variant: 'success',
+        });
+      });
+      expect(useUiStore.getState().toasts).toHaveLength(1);
+
+      act(() => {
+        vi.advanceTimersByTime(3600);
+      });
+      expect(useUiStore.getState().toasts).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

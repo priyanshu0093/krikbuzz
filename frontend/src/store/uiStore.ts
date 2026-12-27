@@ -8,6 +8,18 @@ export interface ToastItem {
   title: string;
   description?: string;
   variant: 'info' | 'success' | 'warning' | 'error';
+  durationMs?: number;
+}
+
+const DEFAULT_TOAST_DURATION_MS = 3500;
+const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function clearToastTimer(id: string): void {
+  const timer = toastTimers.get(id);
+  if (timer) {
+    clearTimeout(timer);
+    toastTimers.delete(id);
+  }
 }
 
 interface UiState {
@@ -86,12 +98,24 @@ export const useUiStore = create<UiState>((set) => ({
     set((state) => ({
       notifications: state.notifications.map((n) => ({ ...n, isRead: true })),
     })),
-  addToast: (toast) =>
+  addToast: (toast) => {
+    const id = `${Date.now()}-${Math.random()}`;
+    const durationMs = toast.durationMs ?? DEFAULT_TOAST_DURATION_MS;
+    if (durationMs > 0 && typeof setTimeout === 'function') {
+      const timer = setTimeout(() => {
+        toastTimers.delete(id);
+        useUiStore.getState().dismissToast(id);
+      }, durationMs);
+      toastTimers.set(id, timer);
+    }
     set((state) => ({
-      toasts: [...state.toasts, { ...toast, id: `${Date.now()}-${Math.random()}` }],
-    })),
-  dismissToast: (id) =>
+      toasts: [...state.toasts.slice(-2), { ...toast, id }],
+    }));
+  },
+  dismissToast: (id) => {
+    clearToastTimer(id);
     set((state) => ({
       toasts: state.toasts.filter((t) => t.id !== id),
-    })),
+    }));
+  },
 }));

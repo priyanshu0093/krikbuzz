@@ -58,13 +58,23 @@ export class MatchService {
     string,
     { expiresAt: number; value: MatchScoreboard }
   >();
+  private readonly ballsZeroMemCache = new Map<
+    string,
+    { expiresAt: number; value: { balls: Array<Ball & { inningsNumber: number }>; hasMore: boolean; nextSeq: number } }
+  >();
 
   invalidateMatchCaches(matchId?: string): void {
     this.matchesListCache.clear();
     if (matchId) {
       this.scoreboardMemCache.delete(matchId);
+      for (const key of this.ballsZeroMemCache.keys()) {
+        if (key.startsWith(`${matchId}:`)) {
+          this.ballsZeroMemCache.delete(key);
+        }
+      }
     } else {
       this.scoreboardMemCache.clear();
+      this.ballsZeroMemCache.clear();
     }
   }
 
@@ -159,7 +169,7 @@ export class MatchService {
     const scoreboard = computeMatchScoreboard(match, match.innings, ballsByInningsId);
     if (!client) {
       this.scoreboardMemCache.set(matchId, { expiresAt: Date.now() + 2500, value: scoreboard });
-      await redisCache.set(CACHE_KEYS.matchScoreboard(matchId), scoreboard, 5);
+      void redisCache.set(CACHE_KEYS.matchScoreboard(matchId), scoreboard, 5);
     }
     return scoreboard;
   }
@@ -170,6 +180,17 @@ export class MatchService {
     limit = 200,
     client?: PrismaClient,
   ): Promise<{ balls: Array<Ball & { inningsNumber: number }>; hasMore: boolean; nextSeq: number }> {
+    const zeroCacheKey =
+      !client && process.env['NODE_ENV'] !== 'test' && sinceSeq === 0
+        ? `${matchId}:${limit}`
+        : null;
+    if (zeroCacheKey) {
+      const hit = this.ballsZeroMemCache.get(zeroCacheKey);
+      if (hit && hit.expiresAt > Date.now()) {
+        return hit.value;
+      }
+    }
+
     const db = this.getDb(client);
     const [rows, inningsList] = await Promise.all([
       ballRepository.findByMatchSinceSeq(matchId, sinceSeq, limit + 1, db),
@@ -193,11 +214,23 @@ export class MatchService {
     }));
     const lastBall = balls.at(-1);
 
-    return {
+    const response = {
       balls,
       hasMore,
       nextSeq: lastBall ? lastBall.seq : sinceSeq,
     };
+
+    if (zeroCacheKey && response.balls.length > 0) {
+      if (this.ballsZeroMemCache.size > 40) {
+        this.ballsZeroMemCache.clear();
+      }
+      this.ballsZeroMemCache.set(zeroCacheKey, {
+        expiresAt: Date.now() + 2000,
+        value: response,
+      });
+    }
+
+    return response;
   }
 
   async createMatch(input: CreateMatchInput, client?: PrismaClient) {

@@ -21,7 +21,9 @@ import {
   fetchMatchBalls,
   fetchMatches,
   fetchMatchScoreboard,
+  readCachedBalls,
   readCachedMatches,
+  readCachedScoreboard,
   type BackendBallDto,
   type BackendChatMessageDto,
   type BackendInningsScoreboardDto,
@@ -284,9 +286,13 @@ export function MatchCentrePage() {
     };
   }, []);
 
+  const cachedScoreboardInitial = readCachedScoreboard(matchId);
   const scoreboardQuery = useQuery({
     queryKey: ['match', matchId, 'scoreboard'],
     queryFn: () => fetchMatchScoreboard(matchId),
+    ...(cachedScoreboardInitial
+      ? { initialData: cachedScoreboardInitial, initialDataUpdatedAt: 0 }
+      : {}),
     retry: 1,
     staleTime: 1_500,
     refetchInterval: isWsConnected ? false : 3_000,
@@ -304,12 +310,14 @@ export function MatchCentrePage() {
     refetchIntervalInBackground: false,
   });
 
+  const cachedBallsInitial = readCachedBalls(matchId);
   const ballsQuery = useQuery({
     queryKey: ['match', matchId, 'balls'],
     queryFn: () => fetchMatchBalls(matchId, 0),
+    ...(cachedBallsInitial ? { initialData: cachedBallsInitial, initialDataUpdatedAt: 0 } : {}),
     retry: 1,
-    staleTime: 1_500,
-    refetchInterval: isWsConnected ? false : 3_000,
+    staleTime: 10_000,
+    refetchInterval: false,
     refetchIntervalInBackground: false,
   });
 
@@ -341,6 +349,27 @@ export function MatchCentrePage() {
   useEffect(() => {
     highestSeqRef.current = highestPersistedSeq;
   }, [highestPersistedSeq]);
+
+  // Delta HTTP polling fallback (only fetches new balls since highestSeqRef when WS is disconnected)
+  useEffect(() => {
+    if (isWsConnected || isOffline || !matchId) return;
+    const timer = window.setInterval(() => {
+      const since = highestSeqRef.current;
+      void fetchMatchBalls(matchId, since)
+        .then((res) => {
+          if (res.balls.length === 0) return;
+          setLiveBalls((prev) => {
+            const bySeq = new Map(prev.map((b) => [b.seq, b]));
+            for (const b of res.balls) {
+              bySeq.set(b.seq, b);
+            }
+            return Array.from(bySeq.values()).sort((a, b) => a.seq - b.seq);
+          });
+        })
+        .catch(() => undefined);
+    }, 3_000);
+    return () => window.clearInterval(timer);
+  }, [isOffline, isWsConnected, matchId]);
 
   const matchLabelRef = useRef(`Match ${matchId}`);
   const wicketAlerts = useWicketNotifications();

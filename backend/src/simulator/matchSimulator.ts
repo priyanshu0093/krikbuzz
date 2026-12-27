@@ -292,9 +292,9 @@ export async function simulateSingleDelivery(
     },
     undefined,
     db,
-  ).then(async (result) => {
+  ).then((result) => {
     matchService.invalidateMatchCaches(matchId);
-    await redisCache.invalidateMatch(matchId);
+    void redisCache.invalidateMatch(matchId);
     return result;
   });
 }
